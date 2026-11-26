@@ -48,10 +48,10 @@ qr_scanner = QRScanner()
 plate_detector = PlateDetector()
 plate_ocr = PlateOCR()
 
-# Cameras
+# Cameras (720p preview width for fast, smooth, low-latency streaming)
 cameras: Dict[str, CameraStream] = {
-    "cam_in": CameraStream(source=settings.CAM_IN_SRC, name="Cổng Vào (Cam In)", preview_width=960),
-    "cam_out": CameraStream(source=settings.CAM_OUT_SRC, name="Cổng Ra (Cam Out)", preview_width=960),
+    "cam_in": CameraStream(source=settings.CAM_IN_SRC, name="Cổng Vào (Cam In)", preview_width=720),
+    "cam_out": CameraStream(source=settings.CAM_OUT_SRC, name="Cổng Ra (Cam Out)", preview_width=720),
     "cam_qr": CameraStream(source=settings.CAM_QR_SRC, name="Quét QR (Cam QR)", preview_width=640),
 }
 
@@ -275,15 +275,16 @@ def gen_frames(camera_id: str):
     cam = cameras.get(camera_id)
     if not cam:
         return
+    last_sent_bytes = None
     while True:
-        frame = cam.read_preview()
-        if frame is not None:
-            ret, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-            if ret:
-                frame_bytes = buffer.tobytes()
-                yield (b"--frame\r\n"
-                       b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n")
-        time.sleep(0.04)
+        # Event-driven frame yielding: wake up instantly when a new frame is ready
+        cam.frame_ready_event.wait(timeout=0.04)
+        cam.frame_ready_event.clear()
+        jpeg_bytes = cam.get_latest_jpeg()
+        if jpeg_bytes is not None and jpeg_bytes is not last_sent_bytes:
+            last_sent_bytes = jpeg_bytes
+            yield (b"--frame\r\n"
+                   b"Content-Type: image/jpeg\r\n\r\n" + jpeg_bytes + b"\r\n")
 
 @app.get("/video_feed/{camera_id}")
 def video_feed(camera_id: str):

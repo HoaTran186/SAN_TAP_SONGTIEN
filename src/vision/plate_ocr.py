@@ -79,6 +79,11 @@ class PlateOCR:
         self.model_dir = model_dir
         self.reader = None
         self.disambiguator = CharacterDisambiguator()
+        try:
+            import torch
+            torch.set_num_threads(2)
+        except Exception:
+            pass
 
     def _init_reader(self):
         if self.reader is not None:
