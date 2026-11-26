@@ -1,0 +1,185 @@
+import cv2
+import asyncio
+import json
+from typing import Dict, List, Any
+from pathlib import Path
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from src.config import settings
+from src.database.db_service import db_service
+from src.database.models import Teacher, Student, Vehicle, GateSession
+from src.vision.camera_stream import CameraStream
+from src.vision.qr_scanner import QRScanner
+from src.vision.plate_detector import PlateDetector
+from src.vision.plate_ocr import PlateOCR
+from src.vision.plate_cooldown import PlateCooldownManager
+from src.gate.state_machine import GateStateMachine, GateState
+
+app = FastAPI(title=settings.APP_NAME)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Static files directory
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# Shared Vision & State Machine instances
+cooldown_mgr = PlateCooldownManager(settings.PLATE_COOLDOWN_SECONDS)
+gate_sm = GateStateMachine(cooldown_manager=cooldown_mgr, timeout_seconds=settings.SEQUENCE_TIMEOUT_SECONDS)
+qr_scanner = QRScanner()
+plate_detector = PlateDetector()
+plate_ocr = PlateOCR()
+
+# Cameras
+cameras: Dict[str, CameraStream] = {
+    "cam_in": CameraStream(source=settings.CAM_IN_SRC, name="Cổng Vào (Cam In)"),
+    "cam_out": CameraStream(source=settings.CAM_OUT_SRC, name="Cổng Ra (Cam Out)"),
+    "cam_qr": CameraStream(source=settings.CAM_QR_SRC, name="Quét QR (Cam QR)"),
+}
+
+# Active WebSocket connections
+active_connections: List[WebSocket] = []
+
+async def broadcast_ws(payload: Dict[str, Any]):
+    message = json.dumps(payload)
+    disconnected = []
+    for ws in active_connections:
+        try:
+            await ws.send_text(message)
+        except Exception:
+            disconnected.append(ws)
+    for ws in disconnected:
+        if ws in active_connections:
+            active_connections.remove(ws)
+
+def on_state_event(event_data: Dict[str, Any]):
+    """Sync callback from state machine to broadcast via event loop."""
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            asyncio.run_coroutine_threadsafe(broadcast_ws(event_data), loop)
+    except Exception:
+        pass
+
+gate_sm.register_callback(on_state_event)
+
+@app.on_event("startup")
+def startup_event():
+    for cam in cameras.values():
+        cam.start()
+
+@app.on_event("shutdown")
+def shutdown_event():
+    for cam in cameras.values():
+        cam.stop()
+
+@app.get("/", response_class=HTMLResponse)
+def index_page():
+    index_file = STATIC_DIR / "index.html"
+    if index_file.exists():
+        return index_file.read_text(encoding="utf-8")
+    return "<h1>Sông Tiền Gate System Dashboard</h1>"
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    active_connections.append(websocket)
+    # Send current state immediately on connect
+    current_status = gate_sm.get_status()
+    await websocket.send_text(json.dumps({"event": "INIT_STATUS", **current_status}))
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        if websocket in active_connections:
+            active_connections.remove(websocket)
+
+@app.get("/api/status")
+def get_system_status():
+    gate_sm.check_timeout()
+    return {
+        "gate": gate_sm.get_status(),
+        "cooldown_seconds": cooldown_mgr.cooldown_seconds,
+        "cameras": {k: {"name": v.name, "running": v.is_running} for k, v in cameras.items()}
+    }
+
+@app.get("/api/sessions")
+def get_recent_sessions(limit: int = 20):
+    return db_service.list_recent_sessions(limit=limit)
+
+@app.get("/api/teachers")
+def get_registered_teachers():
+    with db_service.get_connection() as conn:
+        rows = conn.execute("SELECT * FROM teachers WHERE is_active=1").fetchall()
+        return [dict(r) for r in rows]
+
+@app.get("/api/students")
+def get_registered_students():
+    with db_service.get_connection() as conn:
+        rows = conn.execute("SELECT * FROM students WHERE is_active=1").fetchall()
+        return [dict(r) for r in rows]
+
+@app.get("/api/vehicles")
+def get_registered_vehicles():
+    with db_service.get_connection() as conn:
+        rows = conn.execute("SELECT * FROM vehicles WHERE is_active=1").fetchall()
+        return [dict(r) for r in rows]
+
+class TeacherQRReq(BaseModel):
+    code: str
+
+class StudentQRReq(BaseModel):
+    code: str
+
+class PlateReq(BaseModel):
+    plate: str
+    cam_id: str = "cam_in"
+
+@app.post("/api/scan/teacher")
+def scan_teacher(req: TeacherQRReq):
+    result = gate_sm.process_teacher_qr(req.code)
+    return result
+
+@app.post("/api/scan/student")
+def scan_student(req: StudentQRReq):
+    result = gate_sm.process_student_qr(req.code)
+    return result
+
+@app.post("/api/scan/plate")
+def scan_plate(req: PlateReq):
+    result = gate_sm.process_plate(req.plate, cam_id=req.cam_id)
+    return result
+
+def gen_frames(camera_id: str):
+    cam = cameras.get(camera_id)
+    if not cam:
+        return
+    while True:
+        frame = cam.read()
+        if frame is not None:
+            ret, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if ret:
+                frame_bytes = buffer.tobytes()
+                yield (b"--frame\r\n"
+                       b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n")
+        time.sleep(0.04)
+
+@app.get("/video_feed/{camera_id}")
+def video_feed(camera_id: str):
+    if camera_id not in cameras:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    return StreamingResponse(
+        gen_frames(camera_id),
+        media_type="multipart/x-mixed-replace; boundary=frame"
+    )

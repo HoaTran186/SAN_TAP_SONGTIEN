@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hệ Thống Quản Lý Cổng Ra Vào - Trung Tâm Đào Tạo Lái Xe Sông Tiền</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { background-color: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .camera-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; overflow: hidden; position: relative; }
+    .step-active { border-color: #3b82f6; background: rgba(59, 130, 246, 0.15); box-shadow: 0 0 15px rgba(59, 130, 246, 0.3); }
+    .step-completed { border-color: #10b981; background: rgba(16, 185, 129, 0.15); box-shadow: 0 0 15px rgba(16, 185, 129, 0.3); }
+    .step-idle { border-color: #334155; opacity: 0.7; }
+    .pulse-dot { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+  </style>
+</head>
+<body class="p-4 md:p-6">
+  <!-- Top Navigation Bar -->
+  <header class="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 mb-6">
+    <div class="flex items-center space-x-3">
+      <div class="w-10 h-10 bg-emerald-500 rounded-xl flex items-center justify-center text-slate-950 font-bold text-xl">
+        <i class="fa-solid fa-car-side"></i>
+      </div>
+      <div>
+        <h1 class="text-xl md:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+          TRUNG TÂM ĐÀO TẠO LÁI XE SÔNG TIỀN
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">Spec-Kit v1.0</span>
+        </h1>
+        <p class="text-xs text-slate-400">Hệ thống 3 Camera & Xác thực tuần tự (Mã GV ➔ Mã HV ➔ Biển số xe)</p>
+      </div>
+    </div>
+    <div class="flex items-center space-x-4 mt-3 sm:mt-0">
+      <div class="flex items-center space-x-2 text-xs bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 pulse-dot"></span>
+        <span id="wsStatus">Hệ Thống Trực Tuyến</span>
+      </div>
+      <div class="text-xs bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300">
+        Cooldown Biển Số: <span class="font-bold text-amber-400">45 giây</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Live Sequence Progress Flow -->
+  <section class="mb-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-2xl">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="text-sm font-semibold tracking-wider text-slate-400 uppercase flex items-center gap-2">
+        <i class="fa-solid fa-list-ol text-blue-400"></i> Tiến Trình Xác Thực Tuần Tự Tại Cổng
+      </h2>
+      <span id="sequenceHint" class="text-xs text-blue-400 font-medium bg-blue-500/10 px-3 py-1 rounded-full border border-blue-500/20">
+        Bước 1: Quét thẻ Giáo Viên
+      </span>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <!-- Step 1: Teacher QR -->
+      <div id="step1Card" class="step-active border rounded-xl p-4 transition-all duration-300">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold px-2 py-0.5 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">BƯỚC 1</span>
+          <i id="step1Icon" class="fa-solid fa-qrcode text-blue-400 text-lg"></i>
+        </div>
+        <h3 class="font-bold text-white text-base">Mã QR Giáo Viên</h3>
+        <p id="step1Detail" class="text-xs text-slate-400 mt-1">Đang chờ quét thẻ GV...</p>
+      </div>
+
+      <!-- Step 2: Student QR -->
+      <div id="step2Card" class="step-idle border rounded-xl p-4 transition-all duration-300">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">BƯỚC 2</span>
+          <i id="step2Icon" class="fa-solid fa-id-badge text-slate-500 text-lg"></i>
+        </div>
+        <h3 class="font-bold text-white text-base">Mã QR Học Viên</h3>
+        <p id="step2Detail" class="text-xs text-slate-400 mt-1">Chờ hoàn tất Bước 1</p>
+      </div>
+
+      <!-- Step 3: License Plate -->
+      <div id="step3Card" class="step-idle border rounded-xl p-4 transition-all duration-300">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">BƯỚC 3</span>
+          <i id="step3Icon" class="fa-solid fa-closed-captioning text-slate-500 text-lg"></i>
+        </div>
+        <h3 class="font-bold text-white text-base">Biển Số Xe</h3>
+        <p id="step3Detail" class="text-xs text-slate-400 mt-1">Chờ camera đọc biển</p>
+      </div>
+
+      <!-- Step 4: Confirmation & Gate Barrier -->
+      <div id="step4Card" class="step-idle border rounded-xl p-4 transition-all duration-300 flex flex-col justify-between">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">KẾT QUẢ</span>
+          <i id="step4Icon" class="fa-solid fa-shield-halved text-slate-500 text-lg"></i>
+        </div>
+        <h3 id="step4Status" class="font-bold text-white text-base">Cổng Đóng</h3>
+        <p id="step4Detail" class="text-xs text-slate-400 mt-1">Sẵn sàng phiên mới</p>
+      </div>
+    </div>
+
+    <!-- Quick Action / Simulation Controls -->
+    <div class="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+      <span class="text-xs font-medium text-slate-400 mr-2"><i class="fa-solid fa-bolt text-amber-400"></i> Giả lập nhanh:</span>
+      <button onclick="scanTeacher('GV-01')" class="text-xs px-2.5 py-1.5 rounded-lg bg-blue-600/30 hover:bg-blue-600 text-blue-200 border border-blue-500/40 transition">
+        <i class="fa-solid fa-user-tie"></i> GV: Thầy Ngưỡng
+      </button>
+      <button onclick="scanTeacher('GV-02')" class="text-xs px-2.5 py-1.5 rounded-lg bg-blue-600/30 hover:bg-blue-600 text-blue-200 border border-blue-500/40 transition">
+        <i class="fa-solid fa-user-tie"></i> GV: Thầy Nam
+      </button>
+      <button onclick="scanStudent('HV-101')" class="text-xs px-2.5 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600 text-purple-200 border border-purple-500/40 transition">
+        <i class="fa-solid fa-user-graduate"></i> HV: Trần Quốc Toản
+      </button>
+      <button onclick="scanStudent('HV-102')" class="text-xs px-2.5 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600 text-purple-200 border border-purple-500/40 transition">
+        <i class="fa-solid fa-user-graduate"></i> HV: Lê Thị Thùy Trang
+      </button>
+      <button onclick="scanPlate('63A-447.73')" class="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600 text-emerald-200 border border-emerald-500/40 transition">
+        <i class="fa-solid fa-car"></i> Xe: 63A-447.73 (VF e34)
+      </button>
+      <button onclick="scanPlate('63A-254.37')" class="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600 text-emerald-200 border border-emerald-500/40 transition">
+        <i class="fa-solid fa-car"></i> Xe: 63A-254.37 (Vios)
+      </button>
+      <button onclick="resetFlow()" class="text-xs px-2.5 py-1.5 rounded-lg bg-red-600/30 hover:bg-red-600 text-red-200 border border-red-500/40 transition ml-auto">
+        <i class="fa-solid fa-rotate"></i> Reset
+      </button>
+    </div>
+  </section>
+
+  <!-- 3 Camera Grid -->
+  <section class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+    <!-- Camera 1: Cổng Vào -->
+    <div class="camera-card shadow-lg">
+      <div class="flex items-center justify-between p-3 bg-slate-800/90 border-b border-slate-700">
+        <span class="text-xs font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-video text-emerald-400"></i> CAMERA 1: CỔNG VÀO (CAM IN)
+        </span>
+        <span class="text-xs px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">ANPR Vào</span>
+      </div>
+      <div class="aspect-video bg-black flex items-center justify-center overflow-hidden">
+        <img src="/video_feed/cam_in" alt="Camera Vào" class="w-full h-full object-cover" onerror="this.src='/static/cam_placeholder.png'">
+      </div>
+      <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center">
+        <span>Vị trí: Cổng chính đường Nguyễn Thị Thập</span>
+        <span class="text-emerald-400"><i class="fa-solid fa-circle text-[8px]"></i> Hoạt động</span>
+      </div>
+    </div>
+
+    <!-- Camera 2: Cổng Ra -->
+    <div class="camera-card shadow-lg">
+      <div class="flex items-center justify-between p-3 bg-slate-800/90 border-b border-slate-700">
+        <span class="text-xs font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-video text-blue-400"></i> CAMERA 2: CỔNG RA (CAM OUT)
+        </span>
+        <span class="text-xs px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">ANPR Ra</span>
+      </div>
+      <div class="aspect-video bg-black flex items-center justify-center overflow-hidden">
+        <img src="/video_feed/cam_out" alt="Camera Ra" class="w-full h-full object-cover" onerror="this.src='/static/cam_placeholder.png'">
+      </div>
+      <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center">
+        <span>Vị trí: Làn xuất phát sát bãi tập</span>
+        <span class="text-emerald-400"><i class="fa-solid fa-circle text-[8px]"></i> Hoạt động</span>
+      </div>
+    </div>
+
+    <!-- Camera 3: Quét QR -->
+    <div class="camera-card shadow-lg">
+      <div class="flex items-center justify-between p-3 bg-slate-800/90 border-b border-slate-700">
+        <span class="text-xs font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-qrcode text-amber-400"></i> CAMERA 3: QUÉT MÃ QR (CAM QR)
+        </span>
+        <span class="text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">QR Đầu Đọc</span>
+      </div>
+      <div class="aspect-video bg-black flex items-center justify-center overflow-hidden">
+        <img src="/video_feed/cam_qr" alt="Camera QR" class="w-full h-full object-cover" onerror="this.src='/static/cam_placeholder.png'">
+      </div>
+      <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center">
+        <span>Vị trí: Trụ quét ngang kính lái</span>
+        <span class="text-emerald-400"><i class="fa-solid fa-circle text-[8px]"></i> Hoạt động</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Recent Gate Sessions Log -->
+  <section class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-2xl">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-base font-bold text-white flex items-center gap-2">
+        <i class="fa-solid fa-clock-rotate-left text-slate-400"></i> Nhật Ký Xe Ra Vào Mới Nhất
+      </h2>
+      <button onclick="loadRecentSessions()" class="text-xs px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition">
+        <i class="fa-solid fa-arrows-rotate"></i> Làm mới
+      </button>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider">
+          <tr>
+            <th class="p-3">Thời Gian</th>
+            <th class="p-3">Hướng</th>
+            <th class="p-3">Biển Số Xe</th>
+            <th class="p-3">Giáo Viên Hướng Dẫn</th>
+            <th class="p-3">Học Viên Lái Xe</th>
+            <th class="p-3">Trạng Thái</th>
+          </tr>
+        </thead>
+        <tbody id="sessionsTableBody" class="divide-y divide-slate-800/60">
+          <tr>
+            <td colspan="6" class="p-4 text-center text-slate-500">Đang tải dữ liệu...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Audio Alerts (Optional Sound Effects using Web Audio API) -->
+  <script>
+    function playBeep(freq = 600, duration = 0.15) {
+      try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.value = freq;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    // WebSocket Client
+    let ws;
+    function connectWS() {
+      const loc = window.location;
+      const wsUri = (loc.protocol === "https:" ? "wss:" : "ws:") + "//" + loc.host + "/ws";
+      ws = new WebSocket(wsUri);
+
+      ws.onopen = () => {
+        document.getElementById("wsStatus").textContent = "Hệ Thống Trực Tuyến";
+        document.getElementById("wsStatus").className = "text-emerald-400 font-medium";
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          handleWSEvent(data);
+        } catch (e) {
+          console.error(e);
+        }
+      };
+
+      ws.onclose = () => {
+        document.getElementById("wsStatus").textContent = "Mất Kết Nối - Thử lại...";
+        document.getElementById("wsStatus").className = "text-rose-400 font-medium";
+        setTimeout(connectWS, 3000);
+      };
+    }
+
+    function handleWSEvent(data) {
+      if (data.event === "INIT_STATUS") {
+        updateFlowUI(data.state, data);
+      } else if (data.event === "TEACHER_SCANNED") {
+        playBeep(750, 0.2);
+        updateFlowUI("WAITING_STUDENT", data);
+      } else if (data.event === "STUDENT_SCANNED") {
+        playBeep(850, 0.2);
+        updateFlowUI("WAITING_PLATE", data);
+      } else if (data.event === "SESSION_CONFIRMED") {
+        playBeep(1000, 0.35);
+        showSuccessModal(data);
+        loadRecentSessions();
+      } else if (data.event === "STATE_RESET") {
+        resetFlowUI();
+      } else if (data.event === "ERROR") {
+        alert(data.message || "Lỗi kiểm tra quy trình!");
+      }
+    }
+
+    function updateFlowUI(state, data) {
+      const step1 = document.getElementById("step1Card");
+      const step2 = document.getElementById("step2Card");
+      const step3 = document.getElementById("step3Card");
+      const step4 = document.getElementById("step4Card");
+      const hint = document.getElementById("sequenceHint");
+
+      if (state === "IDLE") {
+        resetFlowUI();
+      } else if (state === "WAITING_STUDENT") {
+        step1.className = "step-completed border rounded-xl p-4 transition-all duration-300";
+        document.getElementById("step1Detail").innerHTML = `<b class="text-emerald-400">${data.teacher.full_name}</b> (${data.teacher.code})`;
+        document.getElementById("step1Icon").className = "fa-solid fa-circle-check text-emerald-400 text-lg";
+
+        step2.className = "step-active border rounded-xl p-4 transition-all duration-300";
+        document.getElementById("step2Detail").textContent = "Đưa mã QR học viên vào camera...";
+        hint.textContent = "Bước 2: Quét mã thẻ Học Viên";
+      } else if (state === "WAITING_PLATE") {
+        step2.className = "step-completed border rounded-xl p-4 transition-all duration-300";
+        document.getElementById("step2Detail").innerHTML = `<b class="text-emerald-400">${data.student.full_name}</b> (${data.student.code})`;
+        document.getElementById("step2Icon").className = "fa-solid fa-circle-check text-emerald-400 text-lg";
+
+        step3.className = "step-active border rounded-xl p-4 transition-all duration-300";
+        document.getElementById("step3Detail").textContent = "Đang nhận diện biển số xe...";
+        hint.textContent = "Bước 3: Chờ camera ANPR đọc biển số xe";
+      }
+    }
+
+    function showSuccessModal(data) {
+      const step4 = document.getElementById("step4Card");
+      step4.className = "step-completed border rounded-xl p-4 transition-all duration-300";
+      document.getElementById("step4Status").innerHTML = `<span class="text-emerald-400"><i class="fa-solid fa-door-open"></i> ĐANG MỞ CỔNG</span>`;
+      document.getElementById("step4Detail").innerHTML = `Xe: <b>${data.plate_number}</b> hợp lệ!`;
+      document.getElementById("sequenceHint").textContent = "Xác thực thành công! Cổng đang mở cho xe qua.";
+
+      setTimeout(resetFlowUI, 6000);
+    }
+
+    function resetFlowUI() {
+      document.getElementById("step1Card").className = "step-active border rounded-xl p-4 transition-all duration-300";
+      document.getElementById("step1Detail").textContent = "Đang chờ quét thẻ GV...";
+      document.getElementById("step1Icon").className = "fa-solid fa-qrcode text-blue-400 text-lg";
+
+      document.getElementById("step2Card").className = "step-idle border rounded-xl p-4 transition-all duration-300";
+      document.getElementById("step2Detail").textContent = "Chờ hoàn tất Bước 1";
+      document.getElementById("step2Icon").className = "fa-solid fa-id-badge text-slate-500 text-lg";
+
+      document.getElementById("step3Card").className = "step-idle border rounded-xl p-4 transition-all duration-300";
+      document.getElementById("step3Detail").textContent = "Chờ camera đọc biển";
+
+      document.getElementById("step4Card").className = "step-idle border rounded-xl p-4 transition-all duration-300";
+      document.getElementById("step4Status").textContent = "Cổng Đóng";
+      document.getElementById("step4Detail").textContent = "Sẵn sàng phiên mới";
+
+      document.getElementById("sequenceHint").textContent = "Bước 1: Quét thẻ Giáo Viên";
+    }
+
+    // Actions
+    async function scanTeacher(code) {
+      const res = await fetch("/api/scan/teacher", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      const data = await res.json();
+      if (!data.success) alert(data.message);
+    }
+
+    async function scanStudent(code) {
+      const res = await fetch("/api/scan/student", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code })
+      });
+      const data = await res.json();
+      if (!data.success) alert(data.message);
+    }
+
+    async function scanPlate(plate) {
+      const res = await fetch("/api/scan/plate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plate, cam_id: "cam_in" })
+      });
+      const data = await res.json();
+      if (!data.success) alert(data.message);
+    }
+
+    async function resetFlow() {
+      resetFlowUI();
+    }
+
+    async function loadRecentSessions() {
+      const res = await fetch("/api/sessions");
+      const sessions = await res.json();
+      const tbody = document.getElementById("sessionsTableBody");
+      if (!sessions || sessions.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-slate-500">Chưa có lượt xe qua cổng.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = sessions.map(s => `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="p-3 font-mono">${s.created_at}</td>
+          <td class="p-3">
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${s.direction === 'IN' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-blue-500/20 text-blue-400'}">
+              ${s.direction === 'IN' ? 'VÀO' : 'RA'}
+            </span>
+          </td>
+          <td class="p-3 font-bold text-white">${s.plate_number}</td>
+          <td class="p-3"><span class="text-blue-300">${s.teacher_name}</span> <span class="text-slate-500 text-[10px]">(${s.teacher_code})</span></td>
+          <td class="p-3"><span class="text-purple-300">${s.student_name}</span> <span class="text-slate-500 text-[10px]">(${s.student_code})</span></td>
+          <td class="p-3"><span class="text-emerald-400"><i class="fa-solid fa-check"></i> Hợp lệ</span></td>
+        </tr>
+      `).join("");
+    }
+
+    window.onload = () => {
+      connectWS();
+      loadRecentSessions();
+    };
+  </script>
+</body>
+</html>
