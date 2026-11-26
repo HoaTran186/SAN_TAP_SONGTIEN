@@ -1,0 +1,21 @@
+{
+  "settings_version": "0.0.6",
+  "datasets_dir": "D:\\SAN_TAP_SONGTIEN\\datasets",
+  "weights_dir": "weights",
+  "runs_dir": "runs",
+  "uuid": "50f425e80279c5ad700fac411f5bf2ef45f4e81cdc106a953303ad6ff77533e3",
+  "sync": true,
+  "api_key": "",
+  "openai_api_key": "",
+  "clearml": true,
+  "comet": true,
+  "dvc": true,
+  "hub": true,
+  "mlflow": true,
+  "neptune": true,
+  "raytune": true,
+  "tensorboard": false,
+  "wandb": false,
+  "vscode_msg": true,
+  "openvino_msg": true
+}

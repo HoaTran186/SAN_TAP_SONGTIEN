@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hệ Thống Bắt Biển Số Xe Ra Vào - Sông Tiền</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .camera-card { background: #131d31; border: 1px solid #1e293b; border-radius: 14px; overflow: hidden; position: relative; }
+    .pulse-dot { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+    .neon-border-green { border-color: rgba(16, 185, 129, 0.6); box-shadow: 0 0 20px rgba(16, 185, 129, 0.25); }
+    .neon-border-blue { border-color: rgba(59, 130, 246, 0.6); box-shadow: 0 0 20px rgba(59, 130, 246, 0.25); }
+    .glass-panel { background: rgba(19, 29, 49, 0.85); backdrop-filter: blur(12px); border: 1px solid rgba(51, 65, 85, 0.6); }
+  </style>
+</head>
+<body class="p-4 md:p-6 min-h-screen">
+  <!-- Top Navigation Header -->
+  <header class="flex flex-wrap items-center justify-between border-b border-slate-800/80 pb-4 mb-6">
+    <div class="flex items-center space-x-3.5">
+      <div class="w-12 h-12 bg-emerald-500 rounded-2xl flex items-center justify-center text-slate-950 font-black text-2xl shadow-lg shadow-emerald-500/20">
+        <i class="fa-solid fa-car-side"></i>
+      </div>
+      <div>
+        <h1 class="text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
+          TRUNG TÂM ĐÀO TẠO LÁI XE SÔNG TIỀN
+          <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ANPR 2K</span>
+        </h1>
+        <p class="text-xs text-slate-400">Hệ thống bắt biển số xe tự động khi vào/ra sân - Ghi nhận Giờ Vào, Giờ Ra & Thời Gian Tập</p>
+      </div>
+    </div>
+
+    <!-- Live Counter Badge & Status -->
+    <div class="flex flex-wrap items-center gap-3 mt-3 sm:mt-0">
+      <div class="flex items-center space-x-2 text-xs bg-emerald-500/10 px-3.5 py-2 rounded-xl border border-emerald-500/30 text-emerald-300">
+        <i class="fa-solid fa-warehouse text-emerald-400 text-sm"></i>
+        <span>Xe đang trong sân: <b id="activeYardCount" class="text-base text-white ml-1">0</b> xe</span>
+      </div>
+
+      <div class="flex items-center space-x-2 text-xs bg-slate-900/90 px-3 py-2 rounded-xl border border-slate-800">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 pulse-dot"></span>
+        <span id="wsStatus" class="text-emerald-400 font-semibold">Trực Tuyến</span>
+      </div>
+
+      <div class="text-xs bg-slate-900/90 px-3 py-2 rounded-xl border border-slate-800 text-slate-300">
+        Cooldown: <span class="font-bold text-amber-400">45s</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Live Vehicle Alert Banner (Auto pops up when camera captures a plate) -->
+  <section id="detectionAlertBanner" class="hidden mb-6 p-4 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 border-2 transition-all duration-500">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center space-x-4">
+        <div id="alertIconBox" class="w-12 h-12 rounded-xl flex items-center justify-center text-2xl border">
+          <i id="alertIcon" class="fa-solid fa-arrow-right-to-bracket"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span id="alertDirection" class="text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase">XE VÀO SÂN</span>
+            <span id="alertTime" class="text-xs text-slate-400 font-mono">16:45:00</span>
+          </div>
+          <h2 class="text-2xl md:text-3xl font-black text-white tracking-wider font-mono mt-0.5" id="alertPlate">63A-447.73</h2>
+          <p id="alertDurationText" class="text-xs text-slate-300 mt-0.5 font-medium"></p>
+        </div>
+      </div>
+
+      <!-- Comparison Thumbnails -->
+      <div class="flex items-center gap-3">
+        <div class="text-center">
+          <p class="text-[10px] text-slate-400 mb-1">Ảnh Cắt Biển Số</p>
+          <img id="alertPlateImg" src="" alt="Biển số" class="h-12 w-28 rounded border border-slate-700 bg-black object-contain">
+        </div>
+        <div class="text-center">
+          <p class="text-[10px] text-slate-400 mb-1">Toàn Cảnh Xe</p>
+          <img id="alertOverviewImg" src="" alt="Toàn cảnh xe" class="h-12 w-24 rounded border border-slate-700 bg-black object-cover">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Dual Live RTSP Video Feeds (2K) -->
+  <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <!-- Camera Cổng Vào -->
+    <div class="camera-card shadow-2xl border border-slate-800">
+      <div class="flex items-center justify-between p-3.5 bg-slate-900/90 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 pulse-dot"></span>
+          <span class="text-sm font-bold text-white uppercase tracking-wide">
+            CAMERA CỔNG VÀO (CAM IN)
+          </span>
+        </div>
+        <span class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold font-mono">
+          RTSP :55233
+        </span>
+      </div>
+      <div class="aspect-video bg-black flex items-center justify-center overflow-hidden relative">
+        <img src="/video_feed/cam_in" alt="Camera Cổng Vào" class="w-full h-full object-cover">
+        <div class="absolute bottom-3 left-3 bg-black/75 px-3 py-1 rounded-lg text-[11px] text-emerald-400 font-mono flex items-center gap-1.5 backdrop-blur border border-emerald-500/30">
+          <i class="fa-solid fa-sign-in-alt"></i> Tự động bắt biển số & Ghi giờ VÀO
+        </div>
+      </div>
+      <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center border-t border-slate-800/80">
+        <span>RTSP: 113.161.243.40:55233</span>
+        <span class="text-emerald-400 font-medium"><i class="fa-solid fa-circle text-[8px]"></i> Đang ghi hình trực tiếp</span>
+      </div>
+    </div>
+
+    <!-- Camera Cổng Ra -->
+    <div class="camera-card shadow-2xl border border-slate-800">
+      <div class="flex items-center justify-between p-3.5 bg-slate-900/90 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-blue-500 pulse-dot"></span>
+          <span class="text-sm font-bold text-white uppercase tracking-wide">
+            CAMERA CỔNG RA (CAM OUT)
+          </span>
+        </div>
+        <span class="text-xs px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-semibold font-mono">
+          RTSP :55231
+        </span>
+      </div>
+      <div class="aspect-video bg-black flex items-center justify-center overflow-hidden relative">
+        <img src="/video_feed/cam_out" alt="Camera Cổng Ra" class="w-full h-full object-cover">
+        <div class="absolute bottom-3 left-3 bg-black/75 px-3 py-1 rounded-lg text-[11px] text-blue-400 font-mono flex items-center gap-1.5 backdrop-blur border border-blue-500/30">
+          <i class="fa-solid fa-sign-out-alt"></i> Tự động bắt biển số & Ghi giờ RA
+        </div>
+      </div>
+      <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center border-t border-slate-800/80">
+        <span>RTSP: 113.161.243.40:55231</span>
+        <span class="text-blue-400 font-medium"><i class="fa-solid fa-circle text-[8px]"></i> Đang ghi hình trực tiếp</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- History Table: In/Out Times and Yard Duration -->
+  <section class="glass-panel rounded-2xl p-5 shadow-2xl">
+    <div class="flex flex-wrap items-center justify-between mb-4 gap-3">
+      <div>
+        <h2 class="text-lg font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-table-list text-emerald-400"></i> Nhật Ký Xe Vào - Ra & Thời Gian Tập
+        </h2>
+        <p class="text-xs text-slate-400">Ghi nhận chính xác Giờ Vào, Giờ Ra, Thời Gian Lưu Sân và hình ảnh đối chiếu</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="loadSessions()" class="text-xs px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-arrows-rotate"></i> Làm mới danh sách
+        </button>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider font-semibold">
+          <tr>
+            <th class="p-3">Biển Số Xe</th>
+            <th class="p-3">Giờ Vào</th>
+            <th class="p-3">Giờ Ra</th>
+            <th class="p-3">Thời Gian Trong Sân</th>
+            <th class="p-3">Ảnh Khi Vào</th>
+            <th class="p-3">Ảnh Khi Ra</th>
+            <th class="p-3">Trạng Thái</th>
+          </tr>
+        </thead>
+        <tbody id="sessionsTableBody" class="divide-y divide-slate-800/60">
+          <tr>
+            <td colspan="7" class="p-6 text-center text-slate-500">Đang tải nhật ký xe...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Modal for Full-size Image Inspection -->
+  <div id="imageModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full p-4 overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center mb-3">
+        <h3 id="modalTitle" class="text-sm font-bold text-white">Ảnh Chi Tiết</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-lg"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="flex justify-center bg-black rounded-xl overflow-hidden p-2">
+        <img id="modalImg" src="" alt="Full view" class="max-h-[75vh] w-auto object-contain">
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let ws;
+    function connectWS() {
+      const loc = window.location;
+      const wsUri = (loc.protocol === "https:" ? "wss:" : "ws:") + "//" + loc.host + "/ws";
+      ws = new WebSocket(wsUri);
+
+      ws.onopen = () => {
+        document.getElementById("wsStatus").textContent = "Trực Tuyến";
+        document.getElementById("wsStatus").className = "text-emerald-400 font-semibold";
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.event === "VEHICLE_LOGGED") {
+            handleVehicleLogged(data);
+          } else if (data.event === "INIT") {
+            document.getElementById("activeYardCount").textContent = data.active_count || 0;
+          }
+        } catch (e) {}
+      };
+
+      ws.onclose = () => {
+        document.getElementById("wsStatus").textContent = "Mất kết nối...";
+        document.getElementById("wsStatus").className = "text-rose-400 font-semibold";
+        setTimeout(connectWS, 2500);
+      };
+    }
+
+    function handleVehicleLogged(data) {
+      document.getElementById("activeYardCount").textContent = data.active_count || 0;
+
+      const banner = document.getElementById("detectionAlertBanner");
+      const iconBox = document.getElementById("alertIconBox");
+      const icon = document.getElementById("alertIcon");
+      const dirSpan = document.getElementById("alertDirection");
+      const durText = document.getElementById("alertDurationText");
+
+      banner.classList.remove("hidden");
+      document.getElementById("alertPlate").textContent = data.session.plate_number;
+      document.getElementById("alertTime").textContent = data.timestamp;
+
+      if (data.direction === "IN") {
+        banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-900 border-2 neon-border-green transition-all duration-500";
+        iconBox.className = "w-12 h-12 rounded-xl flex items-center justify-center text-2xl border bg-emerald-500/20 text-emerald-400 border-emerald-500/40";
+        icon.className = "fa-solid fa-arrow-right-to-bracket";
+        dirSpan.textContent = "XE VỪA VÀO SÂN";
+        dirSpan.className = "text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase bg-emerald-400";
+        durText.textContent = `Bắt đầu tính giờ vào: ${data.session.in_time}`;
+
+        if (data.session.in_plate_img) document.getElementById("alertPlateImg").src = data.session.in_plate_img;
+        if (data.session.in_overview_img) document.getElementById("alertOverviewImg").src = data.session.in_overview_img;
+      } else {
+        banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-blue-950/90 via-slate-900 to-slate-900 border-2 neon-border-blue transition-all duration-500";
+        iconBox.className = "w-12 h-12 rounded-xl flex items-center justify-center text-2xl border bg-blue-500/20 text-blue-400 border-blue-500/40";
+        icon.className = "fa-solid fa-arrow-right-from-bracket";
+        dirSpan.textContent = "XE VỪA RA KHỎI SÂN";
+        dirSpan.className = "text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase bg-blue-400";
+        durText.innerHTML = `Tổng thời gian trong sân: <b class="text-amber-400">${data.session.duration_str || 'Chưa rõ'}</b> (Vào: ${data.session.in_time} ➔ Ra: ${data.session.out_time})`;
+
+        if (data.session.out_plate_img) document.getElementById("alertPlateImg").src = data.session.out_plate_img;
+        if (data.session.out_overview_img) document.getElementById("alertOverviewImg").src = data.session.out_overview_img;
+      }
+
+      loadSessions();
+    }
+
+    async function loadSessions() {
+      const res = await fetch("/api/sessions");
+      const sessions = await res.json();
+      const tbody = document.getElementById("sessionsTableBody");
+
+      if (!sessions || sessions.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-slate-500">Chưa có lượt xe nào. Đang theo dõi camera trực tiếp...</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = sessions.map(s => `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="p-3 font-mono font-bold text-base text-white">${s.plate_number}</td>
+          <td class="p-3 font-mono text-emerald-300">${s.in_time}</td>
+          <td class="p-3 font-mono ${s.out_time ? 'text-blue-300' : 'text-slate-500'}">
+            ${s.out_time ? s.out_time : '<span class="italic text-slate-500">Chưa ra</span>'}
+          </td>
+          <td class="p-3 font-medium">
+            ${s.status === 'COMPLETED' ? `<span class="text-amber-400 font-bold">${s.duration_str}</span>` : '<span class="text-emerald-400 font-mono">Đang tập lái...</span>'}
+          </td>
+          <td class="p-3">
+            ${s.in_plate_img ? `<img src="${s.in_plate_img}" onclick="openModal('${s.in_plate_img}', 'Ảnh Biển Số Khi Vào: ${s.plate_number}')" class="h-9 w-20 object-contain rounded border border-slate-700 bg-black cursor-pointer hover:border-emerald-400 transition" />` : '<span class="text-slate-600">-</span>'}
+          </td>
+          <td class="p-3">
+            ${s.out_plate_img ? `<img src="${s.out_plate_img}" onclick="openModal('${s.out_plate_img}', 'Ảnh Biển Số Khi Ra: ${s.plate_number}')" class="h-9 w-20 object-contain rounded border border-slate-700 bg-black cursor-pointer hover:border-blue-400 transition" />` : '<span class="text-slate-600">-</span>'}
+          </td>
+          <td class="p-3">
+            ${s.status === 'IN_YARD' ? 
+              `<span class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 w-max">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-dot"></span> Đang Trong Sân
+              </span>` : 
+              `<span class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1 w-max">
+                <i class="fa-solid fa-check"></i> Đã Rời Sân
+              </span>`
+            }
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function openModal(src, title) {
+      document.getElementById("modalImg").src = src;
+      document.getElementById("modalTitle").textContent = title;
+      document.getElementById("imageModal").classList.remove("hidden");
+    }
+
+    function closeModal() {
+      document.getElementById("imageModal").classList.add("hidden");
+    }
+
+    window.onload = async () => {
+      connectWS();
+      const statusRes = await fetch("/api/status");
+      const statusData = await statusRes.json();
+      document.getElementById("activeYardCount").textContent = statusData.active_vehicles_in_yard || 0;
+      loadSessions();
+    };
+  </script>
+</body>
+</html>
