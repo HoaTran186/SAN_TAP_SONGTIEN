@@ -37,6 +37,10 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+RECORDINGS_DIR = Path(settings.RECORDINGS_DIR)
+RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/recordings", StaticFiles(directory=str(RECORDINGS_DIR)), name="recordings")
+
 # Shared Vision & State Machine instances
 cooldown_mgr = PlateCooldownManager(settings.PLATE_COOLDOWN_SECONDS)
 gate_sm = GateStateMachine(cooldown_manager=cooldown_mgr, timeout_seconds=settings.SEQUENCE_TIMEOUT_SECONDS)
@@ -82,8 +86,8 @@ vision_thread: Optional[threading.Thread] = None
 def vision_pipeline_worker():
     """
     Continuous background loop that monitors active camera feeds:
-    1. CAM_QR: Checks for Teacher / Student QR codes.
-    2. CAM_IN / CAM_OUT: When in WAITING_PLATE state, inspects frames for license plates.
+    1. CAM_QR: Checks for Teacher / Student QR codes (if not in ANPR_ONLY mode).
+    2. CAM_IN & CAM_OUT: Continuously scans for vehicle license plates.
     """
     global vision_running
     last_qr_scan_time = 0.0
@@ -92,8 +96,8 @@ def vision_pipeline_worker():
     while vision_running:
         now = time.time()
         
-        # 1. QR Camera Scanner (runs every ~300ms)
-        if now - last_qr_scan_time > 0.3:
+        # 1. QR Camera Scanner (runs every ~300ms if QR mode is enabled)
+        if not settings.ANPR_ONLY_TEST_MODE and (now - last_qr_scan_time > 0.3):
             last_qr_scan_time = now
             qr_cam = cameras.get("cam_qr")
             if qr_cam:
@@ -106,36 +110,56 @@ def vision_pipeline_worker():
                         elif r.role == "STUDENT" and gate_sm.state == GateState.WAITING_STUDENT:
                             gate_sm.process_student_qr(r.code)
 
-        # 2. ANPR Camera Scanner (runs every ~500ms when waiting for plate)
-        if gate_sm.state == GateState.WAITING_PLATE and (now - last_plate_scan_time > 0.5):
+        # 2. ANPR Camera Scanner (Scans both CAM_IN and CAM_OUT)
+        should_scan_plate = settings.ANPR_ONLY_TEST_MODE or (gate_sm.state == GateState.WAITING_PLATE)
+        if should_scan_plate and (now - last_plate_scan_time > 0.4):
             last_plate_scan_time = now
-            active_cam_id = "cam_in" if gate_sm.direction == "IN" else "cam_out"
-            anpr_cam = cameras.get(active_cam_id)
-            if anpr_cam:
-                frame = anpr_cam.read()
-                if frame is not None:
-                    candidates = plate_detector.detect_plates_from_car(frame)
-                    for cand in candidates:
-                        detected_plate = plate_ocr.read_plate(cand.cropped_plate)
-                        if detected_plate:
-                            # Save snapshot files
-                            ts_str = time.strftime("%Y%m%d_%H%M%S")
-                            overview_path = os.path.join(settings.RECORDINGS_DIR, f"car_{ts_str}.jpg")
-                            plate_path = os.path.join(settings.RECORDINGS_DIR, f"plate_{ts_str}.jpg")
-                            cv2.imwrite(overview_path, frame)
-                            cv2.imwrite(plate_path, cand.cropped_plate)
+            
+            # In ANPR Test Mode, scan both Cổng Vào and Cổng Ra
+            cams_to_check = ["cam_in", "cam_out"] if settings.ANPR_ONLY_TEST_MODE else [
+                "cam_in" if gate_sm.direction == "IN" else "cam_out"
+            ]
 
-                            gate_sm.process_plate(
-                                detected_plate,
-                                cam_id=active_cam_id,
-                                overview_path=overview_path,
-                                plate_path=plate_path
-                            )
-                            break
+            for active_cam_id in cams_to_check:
+                anpr_cam = cameras.get(active_cam_id)
+                if not anpr_cam:
+                    continue
+                frame = anpr_cam.read()
+                if frame is None:
+                    continue
+
+                candidates = plate_detector.detect_plates_from_car(frame)
+                for cand in candidates:
+                    detected_plate = plate_ocr.read_plate(cand.cropped_plate)
+                    if detected_plate:
+                        # Save snapshot files
+                        ts_str = time.strftime("%Y%m%d_%H%M%S")
+                        clean_p = detected_plate.replace("-", "_").replace(".", "_")
+                        overview_filename = f"car_{clean_p}_{ts_str}.jpg"
+                        plate_filename = f"plate_{clean_p}_{ts_str}.jpg"
+                        
+                        overview_abs = os.path.join(settings.RECORDINGS_DIR, overview_filename)
+                        plate_abs = os.path.join(settings.RECORDINGS_DIR, plate_filename)
+                        
+                        cv2.imwrite(overview_abs, frame)
+                        cv2.imwrite(plate_abs, cand.cropped_plate)
+
+                        # URL paths for web display
+                        overview_web_url = f"/recordings/{overview_filename}"
+                        plate_web_url = f"/recordings/{plate_filename}"
+
+                        gate_sm.process_plate(
+                            detected_plate,
+                            cam_id=active_cam_id,
+                            overview_path=overview_web_url,
+                            plate_path=plate_web_url,
+                            require_qr=not settings.ANPR_ONLY_TEST_MODE
+                        )
+                        break
 
         # Check session timeout
         gate_sm.check_timeout(now)
-        time.sleep(0.05)
+        time.sleep(0.04)
 
 @app.on_event("startup")
 def startup_event():
@@ -180,9 +204,25 @@ def get_system_status():
     gate_sm.check_timeout()
     return {
         "gate": gate_sm.get_status(),
+        "anpr_only_mode": settings.ANPR_ONLY_TEST_MODE,
         "cooldown_seconds": cooldown_mgr.cooldown_seconds,
         "cameras": {k: {"name": v.name, "source": v.source, "running": v.is_running} for k, v in cameras.items()}
     }
+
+class ModeToggleReq(BaseModel):
+    anpr_only: bool
+
+@app.post("/api/mode/set")
+def set_mode(req: ModeToggleReq):
+    settings.ANPR_ONLY_TEST_MODE = req.anpr_only
+    asyncio.run_coroutine_threadsafe(
+        broadcast_ws({
+            "event": "MODE_CHANGED",
+            "anpr_only_mode": settings.ANPR_ONLY_TEST_MODE
+        }),
+        main_event_loop
+    )
+    return {"success": True, "anpr_only_mode": settings.ANPR_ONLY_TEST_MODE}
 
 @app.get("/api/sessions")
 def get_recent_sessions(limit: int = 20):

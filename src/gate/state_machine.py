@@ -154,10 +154,12 @@ class GateStateMachine:
         cam_id: str = "cam_in",
         overview_path: Optional[str] = None,
         plate_path: Optional[str] = None,
-        now: Optional[float] = None
+        now: Optional[float] = None,
+        require_qr: bool = True
     ) -> Dict[str, Any]:
         """
         Step 3: Process Vehicle Plate.
+        If require_qr=False, allows direct testing of ANPR without prior QR scans.
         """
         current_ts = now if now is not None else time.time()
         with self._lock:
@@ -169,15 +171,14 @@ class GateStateMachine:
                 msg = f"Biển số {plate_str} đang trong thời gian giãn cách ({remaining:.1f}s còn lại)"
                 return {"success": False, "message": msg, "cooldown": True, "remaining": remaining}
 
-            # Must have scanned Teacher and Student first!
-            if self.state != GateState.WAITING_PLATE:
+            # If require_qr is True, must have scanned Teacher and Student first
+            if require_qr and self.state != GateState.WAITING_PLATE:
                 msg = "Chưa hoàn tất quét mã QR Giáo Viên và Học Viên theo thứ tự!"
                 return {"success": False, "message": msg, "state": self.state}
 
             # Lookup vehicle in DB
             vehicle = db_service.find_vehicle_by_plate(plate_str)
             if not vehicle:
-                # Still record or warn
                 vehicle = Vehicle(plate_number=plate_str, normalized_plate=plate_str, brand="Khác", vehicle_type="Ngoài danh sách")
 
             self.current_vehicle = vehicle
@@ -186,15 +187,21 @@ class GateStateMachine:
             # Record cooldown timestamp
             self.cooldown_mgr.record_capture(plate_str, current_ts)
 
+            direction_val = "IN" if "in" in cam_id.lower() else "OUT"
+            t_code = self.current_teacher.code if self.current_teacher else "TEST_ANPR"
+            t_name = self.current_teacher.full_name if self.current_teacher else "Chế độ Test ANPR"
+            s_code = self.current_student.code if self.current_student else "TEST_ANPR"
+            s_name = self.current_student.full_name if self.current_student else "Chế độ Test ANPR"
+
             # Save session to Database
             gate_session = GateSession(
                 session_uuid=self.session_id or str(uuid.uuid4()),
-                teacher_code=self.current_teacher.code if self.current_teacher else "UNKNOWN",
-                teacher_name=self.current_teacher.full_name if self.current_teacher else "Chưa rõ",
-                student_code=self.current_student.code if self.current_student else "UNKNOWN",
-                student_name=self.current_student.full_name if self.current_student else "Chưa rõ",
+                teacher_code=t_code,
+                teacher_name=t_name,
+                student_code=s_code,
+                student_name=s_name,
                 plate_number=plate_str,
-                direction=self.direction,
+                direction=direction_val,
                 cam_id=cam_id,
                 overview_img_path=overview_path,
                 plate_img_path=plate_path,
@@ -206,10 +213,10 @@ class GateStateMachine:
             result_payload = {
                 "session_id": gate_session.session_uuid,
                 "db_id": session_db_id,
-                "teacher": self.current_teacher.model_dump() if self.current_teacher else {},
-                "student": self.current_student.model_dump() if self.current_student else {},
+                "teacher": {"code": t_code, "full_name": t_name},
+                "student": {"code": s_code, "full_name": s_name},
                 "vehicle": vehicle.model_dump(),
-                "direction": self.direction,
+                "direction": direction_val,
                 "plate_number": plate_str,
                 "overview_path": overview_path,
                 "plate_path": plate_path

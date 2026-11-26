@@ -19,12 +19,16 @@ class Settings(BaseModel):
     
     # Database
     DB_PATH: str = str(DATA_DIR / "gate_system.db")
+    RECORDINGS_DIR: str = str(RECORDINGS_DIR)
     
     # Camera Stream Config (can be RTSP URL, USB int index like 0, 1, 2, or test mp4 file)
     CAM_IN_SRC: str = "rtsp://admin:Vnpt123456@113.161.243.40:55233"      # Camera Cổng Vào (ANPR)
     CAM_OUT_SRC: str = "rtsp://admin:Vnpt123456@113.161.243.40:55231"     # Camera Cổng Ra (ANPR)
     CAM_QR_SRC: str = "0"                                                  # Camera Quét QR Giáo Viên & Học Viên (Webcam/Đầu đọc)
     
+    # Operational Mode: If True, continuously recognize plates without requiring QR scan first
+    ANPR_ONLY_TEST_MODE: bool = True
+
     # Cooldown settings (Seconds: 30s to 60s)
     PLATE_COOLDOWN_SECONDS: float = 45.0
     
