@@ -144,6 +144,9 @@
         <p class="text-xs text-slate-400">Ghi nhận chính xác Giờ Vào, Giờ Ra, Thời Gian Lưu Sân và hình ảnh đối chiếu</p>
       </div>
       <div class="flex items-center gap-2">
+        <button onclick="clearData()" class="text-xs px-3.5 py-2 bg-rose-600/25 hover:bg-rose-600 text-rose-200 rounded-xl border border-rose-500/40 transition flex items-center gap-1.5 shadow-sm">
+          <i class="fa-solid fa-trash-can"></i> Xóa Dữ Liệu Test
+        </button>
         <button onclick="loadSessions()" class="text-xs px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition flex items-center gap-1.5">
           <i class="fa-solid fa-arrows-rotate"></i> Làm mới danh sách
         </button>
@@ -204,6 +207,10 @@
             handleVehicleLogged(data);
           } else if (data.event === "INIT") {
             document.getElementById("activeYardCount").textContent = data.active_count || 0;
+          } else if (data.event === "DATA_CLEARED") {
+            document.getElementById("activeYardCount").textContent = 0;
+            document.getElementById("detectionAlertBanner").classList.add("hidden");
+            loadSessions();
           }
         } catch (e) {}
       };
@@ -251,6 +258,23 @@
       }
 
       loadSessions();
+    }
+
+    async function clearData() {
+      if (!confirm("Bạn có chắc chắn muốn xóa toàn bộ nhật ký xe và đặt lại Cooldown để test từ đầu không?")) {
+        return;
+      }
+      try {
+        const res = await fetch("/api/sessions/clear", { method: "POST" });
+        const data = await res.json();
+        if (data.success) {
+          document.getElementById("activeYardCount").textContent = 0;
+          document.getElementById("detectionAlertBanner").classList.add("hidden");
+          loadSessions();
+        }
+      } catch (e) {
+        alert("Lỗi khi kết nối đến máy chủ!");
+      }
     }
 
     async function loadSessions() {

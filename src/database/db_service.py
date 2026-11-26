@@ -219,6 +219,12 @@ class DatabaseService:
             row = conn.execute("SELECT COUNT(*) as cnt FROM yard_sessions WHERE status='IN_YARD'").fetchone()
             return int(row["cnt"]) if row else 0
 
+    def clear_all_sessions(self):
+        """Clear all test yard session logs."""
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM yard_sessions")
+            conn.commit()
+
     def list_sessions(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self.get_connection() as conn:
             rows = conn.execute("""

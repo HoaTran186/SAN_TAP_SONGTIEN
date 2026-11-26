@@ -181,6 +181,16 @@ def get_status():
 def get_sessions(limit: int = 30):
     return db_service.list_sessions(limit=limit)
 
+@app.post("/api/sessions/clear")
+def clear_sessions():
+    db_service.clear_all_sessions()
+    cooldown_mgr.clear()
+    asyncio.run_coroutine_threadsafe(
+        broadcast_ws({"event": "DATA_CLEARED", "active_count": 0}),
+        main_event_loop
+    )
+    return {"success": True, "message": "Đã xóa toàn bộ nhật ký xe và đặt lại cooldown!"}
+
 class ManualScanReq(BaseModel):
     plate: str
     direction: str = "IN"
