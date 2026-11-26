@@ -1,7 +1,10 @@
+import os
 import cv2
+import time
 import asyncio
 import json
-from typing import Dict, List, Any
+import threading
+from typing import Dict, List, Any, Optional
 from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
@@ -43,13 +46,14 @@ plate_ocr = PlateOCR()
 
 # Cameras
 cameras: Dict[str, CameraStream] = {
-    "cam_in": CameraStream(source=settings.CAM_IN_SRC, name="Cổng Vào (Cam In)"),
-    "cam_out": CameraStream(source=settings.CAM_OUT_SRC, name="Cổng Ra (Cam Out)"),
-    "cam_qr": CameraStream(source=settings.CAM_QR_SRC, name="Quét QR (Cam QR)"),
+    "cam_in": CameraStream(source=settings.CAM_IN_SRC, name="Cổng Vào (Cam In)", preview_width=960),
+    "cam_out": CameraStream(source=settings.CAM_OUT_SRC, name="Cổng Ra (Cam Out)", preview_width=960),
+    "cam_qr": CameraStream(source=settings.CAM_QR_SRC, name="Quét QR (Cam QR)", preview_width=640),
 }
 
 # Active WebSocket connections
 active_connections: List[WebSocket] = []
+main_event_loop: Optional[asyncio.AbstractEventLoop] = None
 
 async def broadcast_ws(payload: Dict[str, Any]):
     message = json.dumps(payload)
@@ -65,22 +69,89 @@ async def broadcast_ws(payload: Dict[str, Any]):
 
 def on_state_event(event_data: Dict[str, Any]):
     """Sync callback from state machine to broadcast via event loop."""
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            asyncio.run_coroutine_threadsafe(broadcast_ws(event_data), loop)
-    except Exception:
-        pass
+    global main_event_loop
+    if main_event_loop and main_event_loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast_ws(event_data), main_event_loop)
 
 gate_sm.register_callback(on_state_event)
 
+# Background AI Vision processing thread
+vision_running = False
+vision_thread: Optional[threading.Thread] = None
+
+def vision_pipeline_worker():
+    """
+    Continuous background loop that monitors active camera feeds:
+    1. CAM_QR: Checks for Teacher / Student QR codes.
+    2. CAM_IN / CAM_OUT: When in WAITING_PLATE state, inspects frames for license plates.
+    """
+    global vision_running
+    last_qr_scan_time = 0.0
+    last_plate_scan_time = 0.0
+
+    while vision_running:
+        now = time.time()
+        
+        # 1. QR Camera Scanner (runs every ~300ms)
+        if now - last_qr_scan_time > 0.3:
+            last_qr_scan_time = now
+            qr_cam = cameras.get("cam_qr")
+            if qr_cam:
+                frame = qr_cam.read()
+                if frame is not None:
+                    results = qr_scanner.scan_frame(frame)
+                    for r in results:
+                        if r.role == "TEACHER" and gate_sm.state == GateState.IDLE:
+                            gate_sm.process_teacher_qr(r.code)
+                        elif r.role == "STUDENT" and gate_sm.state == GateState.WAITING_STUDENT:
+                            gate_sm.process_student_qr(r.code)
+
+        # 2. ANPR Camera Scanner (runs every ~500ms when waiting for plate)
+        if gate_sm.state == GateState.WAITING_PLATE and (now - last_plate_scan_time > 0.5):
+            last_plate_scan_time = now
+            active_cam_id = "cam_in" if gate_sm.direction == "IN" else "cam_out"
+            anpr_cam = cameras.get(active_cam_id)
+            if anpr_cam:
+                frame = anpr_cam.read()
+                if frame is not None:
+                    candidates = plate_detector.detect_plates_from_car(frame)
+                    for cand in candidates:
+                        detected_plate = plate_ocr.read_plate(cand.cropped_plate)
+                        if detected_plate:
+                            # Save snapshot files
+                            ts_str = time.strftime("%Y%m%d_%H%M%S")
+                            overview_path = os.path.join(settings.RECORDINGS_DIR, f"car_{ts_str}.jpg")
+                            plate_path = os.path.join(settings.RECORDINGS_DIR, f"plate_{ts_str}.jpg")
+                            cv2.imwrite(overview_path, frame)
+                            cv2.imwrite(plate_path, cand.cropped_plate)
+
+                            gate_sm.process_plate(
+                                detected_plate,
+                                cam_id=active_cam_id,
+                                overview_path=overview_path,
+                                plate_path=plate_path
+                            )
+                            break
+
+        # Check session timeout
+        gate_sm.check_timeout(now)
+        time.sleep(0.05)
+
 @app.on_event("startup")
 def startup_event():
+    global main_event_loop, vision_running, vision_thread
+    main_event_loop = asyncio.get_event_loop()
     for cam in cameras.values():
         cam.start()
 
+    vision_running = True
+    vision_thread = threading.Thread(target=vision_pipeline_worker, daemon=True)
+    vision_thread.start()
+
 @app.on_event("shutdown")
 def shutdown_event():
+    global vision_running
+    vision_running = False
     for cam in cameras.values():
         cam.stop()
 
@@ -95,7 +166,6 @@ def index_page():
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     active_connections.append(websocket)
-    # Send current state immediately on connect
     current_status = gate_sm.get_status()
     await websocket.send_text(json.dumps({"event": "INIT_STATUS", **current_status}))
     try:
@@ -111,7 +181,7 @@ def get_system_status():
     return {
         "gate": gate_sm.get_status(),
         "cooldown_seconds": cooldown_mgr.cooldown_seconds,
-        "cameras": {k: {"name": v.name, "running": v.is_running} for k, v in cameras.items()}
+        "cameras": {k: {"name": v.name, "source": v.source, "running": v.is_running} for k, v in cameras.items()}
     }
 
 @app.get("/api/sessions")
@@ -166,9 +236,9 @@ def gen_frames(camera_id: str):
     if not cam:
         return
     while True:
-        frame = cam.read()
+        frame = cam.read_preview()
         if frame is not None:
-            ret, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            ret, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
             if ret:
                 frame_bytes = buffer.tobytes()
                 yield (b"--frame\r\n"

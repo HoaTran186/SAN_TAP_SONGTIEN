@@ -78,10 +78,11 @@ class PlateOCR:
     def __init__(self, model_dir: str = settings.MODELS_DIR):
         self.model_dir = model_dir
         self.reader = None
-        self._init_reader()
         self.disambiguator = CharacterDisambiguator()
 
     def _init_reader(self):
+        if self.reader is not None:
+            return
         try:
             import easyocr
             user_net_dir = os.path.join(self.model_dir, "user_network")
@@ -150,7 +151,11 @@ class PlateOCR:
         """
         Perform OCR on plate crop with character disambiguation and whitelist matching.
         """
-        if plate_crop is None or plate_crop.size == 0 or self.reader is None:
+        if plate_crop is None or plate_crop.size == 0:
+            return None
+        if self.reader is None:
+            self._init_reader()
+        if self.reader is None:
             return None
 
         # EasyOCR read
