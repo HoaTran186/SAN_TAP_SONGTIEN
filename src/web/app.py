@@ -6,7 +6,7 @@ import json
 import threading
 from typing import Dict, List, Any, Optional
 from pathlib import Path
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -121,6 +121,18 @@ def anpr_monitor_worker():
 def startup():
     global main_event_loop, vision_running, vision_thread
     main_event_loop = asyncio.get_event_loop()
+
+    # Silence benign Windows WSAECONNRESET / WinError 10054 when browser disconnects
+    def custom_exception_handler(loop, context):
+        exc = context.get("exception")
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError)) or (
+            isinstance(exc, OSError) and getattr(exc, "winerror", None) == 10054
+        ):
+            return
+        loop.default_exception_handler(context)
+
+    main_event_loop.set_exception_handler(custom_exception_handler)
+
     for cam in cameras.values():
         cam.start()
     vision_running = True
@@ -178,12 +190,14 @@ def simulate_scan(req: ManualScanReq):
     res = yard_tracker.process_detection(plate_number=req.plate, direction=req.direction)
     return {"success": True, "result": res}
 
-def gen_frames(camera_id: str):
+async def gen_frames(camera_id: str, request: Request):
     cam = cameras.get(camera_id)
     if not cam:
         return
     last_sent_bytes = None
     while True:
+        if await request.is_disconnected():
+            break
         cam.frame_ready_event.wait(timeout=0.04)
         cam.frame_ready_event.clear()
         jpeg_bytes = cam.get_latest_jpeg()
@@ -191,12 +205,13 @@ def gen_frames(camera_id: str):
             last_sent_bytes = jpeg_bytes
             yield (b"--frame\r\n"
                    b"Content-Type: image/jpeg\r\n\r\n" + jpeg_bytes + b"\r\n")
+        await asyncio.sleep(0.005)
 
 @app.get("/video_feed/{camera_id}")
-def video_feed(camera_id: str):
+async def video_feed(camera_id: str, request: Request):
     if camera_id not in cameras:
         raise HTTPException(status_code=404, detail="Camera not found")
     return StreamingResponse(
-        gen_frames(camera_id),
+        gen_frames(camera_id, request),
         media_type="multipart/x-mixed-replace; boundary=frame"
     )
