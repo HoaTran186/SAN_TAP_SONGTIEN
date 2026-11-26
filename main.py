@@ -1,3 +1,11 @@
+import os
+import warnings
+
+# Suppress benign PyTorch CPU pin_memory warnings and connection logs
+warnings.filterwarnings("ignore", message=".*pin_memory.*")
+warnings.filterwarnings("ignore", category=UserWarning, module="torch")
+os.environ["PYTHONWARNINGS"] = "ignore"
+
 import uvicorn
 from src.config import settings
 
@@ -13,3 +21,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

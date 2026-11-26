@@ -1,7 +1,11 @@
 import os
 import re
+import warnings
 import cv2
 import numpy as np
+
+warnings.filterwarnings("ignore", message=".*pin_memory.*")
+warnings.filterwarnings("ignore", category=UserWarning, module="torch")
 from typing import Optional, List, Tuple
 from src.config import settings
 from src.database.db_service import db_service

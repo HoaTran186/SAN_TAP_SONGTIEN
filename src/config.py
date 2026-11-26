@@ -1,6 +1,11 @@
 import os
+import warnings
 from pathlib import Path
 from pydantic import BaseModel
+
+# Silence benign PyTorch CPU pin_memory warnings
+warnings.filterwarnings("ignore", message=".*pin_memory.*")
+warnings.filterwarnings("ignore", category=UserWarning, module="torch")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = BASE_DIR / "models"
