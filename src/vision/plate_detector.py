@@ -15,17 +15,16 @@ class PlateDetectionResult:
 class PlateDetector:
     """
     Vehicle-First License Plate Detector:
-    1. Uses YOLOv8 to locate vehicle (car, truck, bus). If no vehicle exists, aborts search.
+    1. Uses YOLOv8 to locate vehicle (car, truck, bus).
     2. Strictly ignores camera OSD watermark zones ('IPC' at bottom-left, timestamp at top-right).
-    3. Searches only inside the vehicle's bumper/lower region.
-    4. Validates aspect ratio (1.1 to 5.2), reflective white background, and contour structure.
+    3. Yields the vehicle's bumper ROI directly and high-contrast plate candidates.
     """
     def __init__(
         self,
-        min_aspect_ratio: float = 1.1,
-        max_aspect_ratio: float = 5.2,
-        min_area: int = 1500,
-        max_area: int = 150000,
+        min_aspect_ratio: float = 1.0,
+        max_aspect_ratio: float = 5.5,
+        min_area: int = 400,
+        max_area: int = 300000,
         yolo_path: str = settings.YOLO_MODEL_PATH
     ):
         self.min_aspect_ratio = min_aspect_ratio
@@ -70,16 +69,16 @@ class PlateDetector:
 
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if len(crop.shape) == 3 else crop
         mean_brightness = float(np.mean(gray))
-        white_pixels = np.sum(gray > 115)
+        white_pixels = np.sum(gray > 100)
         white_ratio = white_pixels / float(gray.size)
 
-        # Reject dark road, speed bumps, tinted windows
-        if mean_brightness < 75.0 or white_ratio < 0.25:
+        # Reject pure black or dark pavement
+        if mean_brightness < 40.0 or white_ratio < 0.12:
             return False, "Dark background / Not a plate"
 
-        edges = cv2.Canny(gray, 50, 150)
+        edges = cv2.Canny(gray, 40, 150)
         edge_density = np.sum(edges > 0) / float(gray.size)
-        if edge_density < 0.03 or edge_density > 0.45:
+        if edge_density < 0.01 or edge_density > 0.60:
             return False, "Invalid edge density"
 
         return True, "Valid"
@@ -94,7 +93,7 @@ class PlateDetector:
         # 1. Vehicle-First Detection with YOLO
         if self.yolo is not None:
             try:
-                results = self.yolo(frame, imgsz=640, verbose=False, conf=0.35)
+                results = self.yolo(frame, imgsz=640, verbose=False, conf=0.20)
                 for r in results:
                     for box in r.boxes:
                         cls_id = int(box.cls[0])
@@ -103,12 +102,13 @@ class PlateDetector:
                             bx1, by1, bx2, by2 = map(int, box.xyxy[0])
                             vw = bx2 - bx1
                             vh = by2 - by1
-                            if vw > 0.12 * frame_w and vh > 0.12 * frame_h:
+                            # Filter tiny noise boxes (< 4% of frame)
+                            if vw > 0.04 * frame_w and vh > 0.04 * frame_h:
                                 vehicle_boxes.append((bx1, by1, vw, vh))
             except Exception:
                 pass
 
-            # IF YOLO is running and NO vehicle is present in the frame: STOP!
+            # IF YOLO is running and NO vehicle is present: stop to avoid empty pavement false scans
             if not vehicle_boxes:
                 return []
 
@@ -118,40 +118,51 @@ class PlateDetector:
 
         candidates = []
         for (vx, vy, vw, vh) in vehicle_boxes:
-            # Lower 50% of the vehicle (bumper region)
-            roi_y1 = vy + int(vh * 0.45)
+            # Lower 60% of the vehicle (bumper / plate region)
+            roi_y1 = vy + int(vh * 0.40)
             roi_y2 = min(frame_h, vy + vh)
-            roi_x1 = max(0, vx)
-            roi_x2 = min(frame_w, vx + vw)
+            roi_x1 = max(0, vx + int(vw * 0.05))
+            roi_x2 = min(frame_w, vx + int(vw * 0.95))
 
-            car_crop = frame[roi_y1:roi_y2, roi_x1:roi_x2]
-            if car_crop.size == 0:
+            bumper_crop = frame[roi_y1:roi_y2, roi_x1:roi_x2]
+            if bumper_crop.size == 0:
                 continue
 
-            gray_roi = cv2.cvtColor(car_crop, cv2.COLOR_BGR2GRAY)
-            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (17, 3))
-            tophat = cv2.morphologyEx(gray_roi, cv2.MORPH_TOPHAT, kernel)
-            _, thresh = cv2.threshold(tophat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 5))
-            closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, close_kernel)
-            contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            # Candidate 1: Direct bumper crop for CRAFT neural text detection
+            if not self.is_in_camera_watermark_zone(roi_x1, roi_y1, roi_x2 - roi_x1, roi_y2 - roi_y1, frame_w, frame_h):
+                candidates.append(PlateDetectionResult(
+                    bbox=(roi_x1, roi_y1, roi_x2 - roi_x1, roi_y2 - roi_y1),
+                    cropped_plate=bumper_crop,
+                    confidence=0.85
+                ))
 
-            for cnt in contours:
-                cx, cy, cw, ch = cv2.boundingRect(cnt)
-                abs_x = roi_x1 + cx
-                abs_y = roi_y1 + cy
+            # Candidate 2: High-contrast rectangular contours
+            try:
+                gray_roi = cv2.cvtColor(bumper_crop, cv2.COLOR_BGR2GRAY)
+                kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (17, 3))
+                tophat = cv2.morphologyEx(gray_roi, cv2.MORPH_TOPHAT, kernel)
+                _, thresh = cv2.threshold(tophat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 5))
+                closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, close_kernel)
+                contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-                # Mask out OSD watermark
-                if self.is_in_camera_watermark_zone(abs_x, abs_y, cw, ch, frame_w, frame_h):
-                    continue
+                for cnt in contours:
+                    cx, cy, cw, ch = cv2.boundingRect(cnt)
+                    abs_x = roi_x1 + cx
+                    abs_y = roi_y1 + cy
 
-                plate_crop = frame[abs_y:abs_y+ch, abs_x:abs_x+cw]
-                valid, _ = self.is_valid_plate_region(plate_crop)
-                if valid:
-                    candidates.append(PlateDetectionResult(
-                        bbox=(abs_x, abs_y, cw, ch),
-                        cropped_plate=plate_crop,
-                        confidence=0.92
-                    ))
+                    if self.is_in_camera_watermark_zone(abs_x, abs_y, cw, ch, frame_w, frame_h):
+                        continue
+
+                    plate_crop = frame[abs_y:abs_y+ch, abs_x:abs_x+cw]
+                    valid, _ = self.is_valid_plate_region(plate_crop)
+                    if valid:
+                        candidates.append(PlateDetectionResult(
+                            bbox=(abs_x, abs_y, cw, ch),
+                            cropped_plate=plate_crop,
+                            confidence=0.92
+                        ))
+            except Exception:
+                pass
 
         return candidates

@@ -94,33 +94,82 @@ class PlateOCR:
         except Exception as e:
             print(f"[PlateOCR] EasyOCR init note: {e}")
 
+    def format_plate(self, raw_plate: str) -> Optional[str]:
+        """Backwards compatible helper for single-string plate validation."""
+        return self.parse_vietnamese_plate([raw_plate])
+
     def clean_text(self, text: str) -> str:
         return re.sub(r"[^A-Za-z0-9]", "", text).upper()
 
-    def format_plate(self, raw_plate: str) -> Optional[str]:
+    def parse_vietnamese_plate(self, texts: List[str]) -> Optional[str]:
         """
-        Formats cleaned string into standard Vietnamese license plate notation:
-        e.g. '63A44773' -> '63A-447.73'
-        Strictly returns None if text does not follow Vietnamese license plate syntax!
+        Parses raw OCR text fragments into standard Vietnamese license plate format:
+        Handles:
+        - 1-line: '63A-315.37', '63A44773', '63B-1234'
+        - 2-line: ['63A', '315.37'], ['63A', '31537']
+        - Noise rejection: 'TAP LAI', 'XE TAP LAI', 'TRUONG SONG TIEN', 'IPC'
+        - Common OCR misreads: 'G3A' -> '63A', 'b3' -> '63'
         """
-        clean = self.clean_text(raw_plate)
-        
-        # 8-char: 2 digits + 1 letter + 5 digits (e.g. 63A44773 -> 63A-447.73)
-        match_8 = re.match(r"^(\d{2})([A-Z])(\d{3})(\d{2})$", clean)
-        if match_8:
-            return f"{match_8.group(1)}{match_8.group(2)}-{match_8.group(3)}.{match_8.group(4)}"
+        NOISE = {
+            'TAPLAI', 'TAP', 'LAI', 'XETAPLAI', 'XE', 'TRUONG', 'SONGTIEN',
+            'TIEN', 'IPC', 'BIENSO', 'TOADO', 'ANHCAT', 'KHOP', 'CAMERA', 'CUA'
+        }
 
-        # 7-char: 2 digits + 1 letter + 4 digits (e.g. 63A2543 -> 63A-254.37)
-        match_7 = re.match(r"^(\d{2})([A-Z])(\d{4})$", clean)
-        if match_7:
-            return f"{match_7.group(1)}{match_7.group(2)}-{match_7.group(3)}"
+        raw_pieces = []
+        for t in texts:
+            c = self.clean_text(t)
+            if not c or c in NOISE:
+                continue
+            # Normalize common leading OCR misreads on Tiền Giang 63 province code
+            if len(c) >= 3 and c[0] in ['G', 'C', 'B'] and c[1] == '3':
+                c = '6' + c[1:]
+            raw_pieces.append(c)
 
-        # 9-char: 2 digits + 1 letter + 1 digit + 5 digits (e.g. 63A1-123.45)
-        match_9 = re.match(r"^(\d{2})([A-Z]\d)(\d{3})(\d{2})$", clean)
-        if match_9:
-            return f"{match_9.group(1)}{match_9.group(2)}-{match_9.group(3)}.{match_9.group(4)}"
+        if not raw_pieces:
+            return None
 
-        # Non-plate garbage like 'IPC', 'ZALO', 'ABC' is strictly rejected
+        # 1. Single complete plate string
+        for c in raw_pieces:
+            # 8-char: 63A12345 -> 63A-123.45
+            m8 = re.match(r"^(\d{2})([A-Z])(\d{3})(\d{2})$", c)
+            if m8:
+                return f"{m8.group(1)}{m8.group(2)}-{m8.group(3)}.{m8.group(4)}"
+            # 7-char: 63A1234 -> 63A-1234
+            m7 = re.match(r"^(\d{2})([A-Z])(\d{4})$", c)
+            if m7:
+                return f"{m7.group(1)}{m7.group(2)}-{m7.group(3)}"
+            # 9-char: 63LD12345 or 63A112345
+            m9 = re.match(r"^(\d{2})([A-Z]{1,2}\d?)(\d{3})(\d{2})$", c)
+            if m9:
+                return f"{m9.group(1)}{m9.group(2)}-{m9.group(3)}.{m9.group(4)}"
+
+        # 2. 2-part plate (Line 1: province+series, Line 2: digits)
+        p1 = None
+        p2 = None
+        for c in raw_pieces:
+            if re.match(r"^\d{2}[A-Z]{1,2}\d?$", c) and not p1:
+                p1 = c
+            elif re.match(r"^\d{4,5}$", c) and not p2:
+                p2 = c
+
+        if p1 and p2:
+            if len(p2) == 5:
+                return f"{p1}-{p2[:3]}.{p2[3:]}"
+            else:
+                return f"{p1}-{p2}"
+
+        # 3. 3-part: province ('63') + series ('A') + digits ('31537')
+        for i in range(len(raw_pieces) - 1):
+            if re.match(r"^\d{2}$", raw_pieces[i]) and re.match(r"^[A-Z]{1,2}$", raw_pieces[i+1]):
+                joined_p1 = raw_pieces[i] + raw_pieces[i+1]
+                for j in range(len(raw_pieces)):
+                    if j not in (i, i+1) and re.match(r"^\d{4,5}$", raw_pieces[j]):
+                        p2 = raw_pieces[j]
+                        if len(p2) == 5:
+                            return f"{joined_p1}-{p2[:3]}.{p2[3:]}"
+                        else:
+                            return f"{joined_p1}-{p2}"
+
         return None
 
     def match_whitelist(self, candidate_plate: str) -> Optional[str]:
@@ -137,10 +186,11 @@ class PlateOCR:
                 min_dist = dist
                 best_match = reg
 
-        if min_dist <= 1 and best_match:
+        # Snap to registered plate if within edit distance 2
+        if min_dist <= 2 and best_match:
             return best_match
 
-        return self.format_plate(candidate_plate)
+        return candidate_plate
 
     def read_plate(self, plate_crop: np.ndarray) -> Optional[str]:
         if plate_crop is None or plate_crop.size == 0:
@@ -150,47 +200,24 @@ class PlateOCR:
         if self.reader is None:
             return None
 
-        results = self.reader.readtext(plate_crop, detail=0)
+        # Preprocessing: upscale small crops for better CRAFT text recognition
+        h, w = plate_crop.shape[:2]
+        if w < 140 or h < 50:
+            scale = max(1.8, 160.0 / max(1, w))
+            target_w = int(w * scale)
+            target_h = int(h * scale)
+            processed = cv2.resize(plate_crop, (target_w, target_h), interpolation=cv2.INTER_CUBIC)
+        else:
+            processed = plate_crop
+
+        results = self.reader.readtext(processed, detail=1)
         if not results:
             return None
 
-        valid_parts = []
-        for text in results:
-            cleaned = self.clean_text(text)
-            if "BIENSO" in cleaned or "TOADO" in cleaned or "CAT" in cleaned or "KHOP" in cleaned:
-                continue
-            if len(cleaned) >= 2:
-                valid_parts.append(cleaned)
+        raw_texts = [r[1] for r in results if r[2] > 0.12]
+        parsed = self.parse_vietnamese_plate(raw_texts)
+        if parsed:
+            final_plate = self.match_whitelist(parsed)
+            return final_plate
 
-        if not valid_parts:
-            return None
-
-        combined = "".join(valid_parts)
-        refined = self._refine_characters(plate_crop, combined)
-        final_plate = self.match_whitelist(refined)
-        return final_plate
-
-    def _refine_characters(self, plate_crop: np.ndarray, raw_text: str) -> str:
-        gray = cv2.cvtColor(plate_crop, cv2.COLOR_BGR2GRAY) if len(plate_crop.shape) == 3 else plate_crop
-        _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        if np.mean(thresh) > 128:
-            thresh = cv2.bitwise_not(thresh)
-
-        contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        char_boxes = []
-        h_crop, w_crop = thresh.shape
-        for cnt in contours:
-            x, y, w, h = cv2.boundingRect(cnt)
-            if 0.15 * h_crop < h < 0.85 * h_crop and 0.02 * w_crop < w < 0.35 * w_crop:
-                char_boxes.append((x, y, w, h))
-
-        char_boxes = sorted(char_boxes, key=lambda b: (b[1] // (h_crop // 2), b[0]))
-        chars = list(raw_text)
-        for i, c in enumerate(chars):
-            if c in ["1", "4", "7"] and i < len(char_boxes):
-                bx, by, bw, bh = char_boxes[i]
-                char_patch = thresh[by:by+bh, bx:bx+bw]
-                disambiguated = self.disambiguator.disambiguate_digit(char_patch, c)
-                chars[i] = disambiguated
-
-        return "".join(chars)
+        return None

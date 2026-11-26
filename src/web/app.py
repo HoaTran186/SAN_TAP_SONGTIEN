@@ -93,28 +93,39 @@ def anpr_monitor_worker():
                     continue
 
                 candidates = plate_detector.detect_plates_from_frame(frame)
-                for cand in candidates:
-                    detected_plate = plate_ocr.read_plate(cand.cropped_plate)
-                    if detected_plate:
-                        # Save snapshots
-                        ts_str = time.strftime("%Y%m%d_%H%M%S")
-                        clean_p = detected_plate.replace("-", "_").replace(".", "_")
-                        overview_name = f"car_{direction}_{clean_p}_{ts_str}.jpg"
-                        plate_name = f"plate_{direction}_{clean_p}_{ts_str}.jpg"
+                if candidates:
+                    cam_name = "Cổng Vào" if direction == "IN" else "Cổng Ra"
+                    for idx, cand in enumerate(candidates):
+                        detected_plate = plate_ocr.read_plate(cand.cropped_plate)
+                        if detected_plate:
+                            # Check cooldown first
+                            is_cool, remaining = cooldown_mgr.is_on_cooldown(detected_plate, now)
+                            if is_cool:
+                                # Suppress repeat log spam
+                                break
 
-                        overview_abs = os.path.join(settings.RECORDINGS_DIR, overview_name)
-                        plate_abs = os.path.join(settings.RECORDINGS_DIR, plate_name)
-                        cv2.imwrite(overview_abs, frame)
-                        cv2.imwrite(plate_abs, cand.cropped_plate)
+                            print(f"[ANPR] 🎯 {cam_name}: Phát hiện biển số [{detected_plate}]")
+                            # Save snapshots
+                            ts_str = time.strftime("%Y%m%d_%H%M%S")
+                            clean_p = detected_plate.replace("-", "_").replace(".", "_")
+                            overview_name = f"car_{direction}_{clean_p}_{ts_str}.jpg"
+                            plate_name = f"plate_{direction}_{clean_p}_{ts_str}.jpg"
 
-                        yard_tracker.process_detection(
-                            plate_number=detected_plate,
-                            direction=direction,
-                            overview_img=f"/recordings/{overview_name}",
-                            plate_img=f"/recordings/{plate_name}",
-                            now=now
-                        )
-                        break
+                            overview_abs = os.path.join(settings.RECORDINGS_DIR, overview_name)
+                            plate_abs = os.path.join(settings.RECORDINGS_DIR, plate_name)
+                            cv2.imwrite(overview_abs, frame)
+                            cv2.imwrite(plate_abs, cand.cropped_plate)
+
+                            res = yard_tracker.process_detection(
+                                plate_number=detected_plate,
+                                direction=direction,
+                                overview_img=f"/recordings/{overview_name}",
+                                plate_img=f"/recordings/{plate_name}",
+                                now=now
+                            )
+                            if res:
+                                print(f"[ANPR] ✅ Đã lưu bản ghi {direction} cho [{detected_plate}]! Đang trong sân: {res.get('active_count', 0)} xe")
+                            break
         time.sleep(0.04)
 
 @app.on_event("startup")
