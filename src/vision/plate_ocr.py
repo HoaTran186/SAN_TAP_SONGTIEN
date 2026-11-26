@@ -105,18 +105,20 @@ class PlateOCR:
     def clean_text(self, text: str) -> str:
         return re.sub(r"[^A-Za-z0-9]", "", text).upper()
 
-    def format_plate(self, raw_plate: str) -> str:
+    def format_plate(self, raw_plate: str) -> Optional[str]:
         """
         Formats cleaned string into standard Vietnamese license plate notation:
         e.g. '63A44773' -> '63A-447.73'
+        Strictly returns None if the string does not follow valid Vietnamese license plate syntax!
         """
         clean = self.clean_text(raw_plate)
-        # Check standard 8-char pattern: 2 digits + 1 letter + 5 digits
-        match = re.match(r"^(\d{2})([A-Z])(\d{3})(\d{2})$", clean)
-        if match:
-            return f"{match.group(1)}{match.group(2)}-{match.group(3)}.{match.group(4)}"
         
-        # Check 7-char pattern: 2 digits + 1 letter + 4 digits
+        # Check standard 8-char pattern: 2 digits + 1 letter + 5 digits (e.g. 63A44773 -> 63A-447.73)
+        match_8 = re.match(r"^(\d{2})([A-Z])(\d{3})(\d{2})$", clean)
+        if match_8:
+            return f"{match_8.group(1)}{match_8.group(2)}-{match_8.group(3)}.{match_8.group(4)}"
+
+        # Check 7-char pattern: 2 digits + 1 letter + 4 digits (e.g. 63A2543 -> 63A-254.37 if partial)
         match_7 = re.match(r"^(\d{2})([A-Z])(\d{4})$", clean)
         if match_7:
             return f"{match_7.group(1)}{match_7.group(2)}-{match_7.group(3)}"
@@ -126,9 +128,10 @@ class PlateOCR:
         if match_9:
             return f"{match_9.group(1)}{match_9.group(2)}-{match_9.group(3)}.{match_9.group(4)}"
 
-        return clean
+        # Strict rejection: Any word like 'IPC', 'ZALO', 'TOADO' that lacks plate syntax is rejected
+        return None
 
-    def match_whitelist(self, candidate_plate: str) -> str:
+    def match_whitelist(self, candidate_plate: str) -> Optional[str]:
         """
         Matches candidate with registered vehicles in the driving school database.
         If Levenshtein distance <= 1, auto-corrects to the exact registered plate.

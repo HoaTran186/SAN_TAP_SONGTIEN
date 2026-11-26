@@ -1,6 +1,10 @@
+import os
 import cv2
 import numpy as np
 from typing import List, Tuple, Optional, Dict, Any
+from src.config import settings
+
+os.environ["YOLO_CONFIG_DIR"] = str(settings.MODELS_DIR)
 
 class PlateDetectionResult:
     def __init__(self, bbox: Tuple[int, int, int, int], cropped_plate: np.ndarray, confidence: float, is_valid: bool = True):
@@ -12,7 +16,7 @@ class PlateDetectionResult:
 class PlateDetector:
     """
     Locates license plates on vehicle images and filters out false positives
-    such as window decals, stickers, phone numbers, and roadside text.
+    such as window decals, stickers, phone numbers, road speed bumps, and camera OSD watermarks ('IPC').
     """
     def __init__(
         self,
@@ -20,20 +24,48 @@ class PlateDetector:
         max_aspect_ratio: float = 5.2,
         min_area: int = 1500,
         max_area: int = 150000,
-        min_white_ratio: float = 0.35
+        min_white_ratio: float = 0.35,
+        yolo_path: str = settings.YOLO_MODEL_PATH
     ):
         self.min_aspect_ratio = min_aspect_ratio
         self.max_aspect_ratio = max_aspect_ratio
         self.min_area = min_area
         self.max_area = max_area
         self.min_white_ratio = min_white_ratio
+        
+        self.yolo = None
+        self._init_yolo(yolo_path)
+
+    def _init_yolo(self, yolo_path: str):
+        try:
+            if os.path.exists(yolo_path):
+                from ultralytics import YOLO
+                self.yolo = YOLO(yolo_path)
+        except Exception as e:
+            print(f"[PlateDetector] YOLO init note: {e}")
+
+    def is_in_camera_watermark_zone(self, x: int, y: int, w: int, h: int, frame_w: int, frame_h: int) -> bool:
+        """
+        Rejects any detection located in camera OSD overlay zones:
+        1. Bottom-Left corner: 'IPC' camera firmware watermark (x < 22%, y > 78%).
+        2. Top-Right corner: Camera timestamp (x > 70%, y < 18%).
+        """
+        # Bottom-left IPC watermark zone
+        if (x + w) < (0.25 * frame_w) and (y + h) > (0.75 * frame_h):
+            return True
+
+        # Top-right timestamp zone
+        if x > (0.65 * frame_w) and y < (0.20 * frame_h):
+            return True
+
+        return False
 
     def is_valid_plate_region(self, crop: np.ndarray) -> Tuple[bool, str]:
         """
         Validates whether a cropped candidate image is a genuine vehicle license plate:
         1. Aspect ratio: Standard Vietnamese plates are either ~1.4 (square) or ~4.2 (long).
         2. Color & Brightness: Plates have a dominant reflective white background with dark black characters.
-           Decals on tinted glass have dark background with gold/white text (inverted polarity).
+           Decals and road asphalt have dark/colored backgrounds.
         """
         if crop is None or crop.size == 0:
             return False, "Empty crop"
@@ -56,16 +88,14 @@ class PlateDetector:
         mean_brightness = float(np.mean(gray))
         
         # Calculate percentage of bright pixels (white plate background)
-        # In typical outdoor lighting, plate background pixels are > 120
         white_pixels = np.sum(gray > 115)
         white_ratio = white_pixels / float(gray.size)
 
-        # Decal rejection: If the background is mostly dark (tinted car window),
-        # mean_brightness is low (< 80) and white_ratio is low (< 0.25).
+        # Decal / speed bump / dark road rejection
         if mean_brightness < 75.0 or white_ratio < 0.25:
             return False, f"Rejected as decal/dark background (mean={mean_brightness:.1f}, white_ratio={white_ratio:.2f})"
 
-        # Check border contrast / edge density
+        # Check edge density
         edges = cv2.Canny(gray, 50, 150)
         edge_density = np.sum(edges > 0) / float(gray.size)
         if edge_density < 0.03 or edge_density > 0.45:
@@ -73,49 +103,86 @@ class PlateDetector:
 
         return True, "Valid plate"
 
-    def detect_plates_from_car(self, car_img: np.ndarray) -> List[PlateDetectionResult]:
+    def detect_plates_from_car(self, frame: np.ndarray) -> List[PlateDetectionResult]:
         """
-        Extract plate candidates from a vehicle image using contour and color filtering.
-        Restricts search to the lower portion of the vehicle (bumper zone) to avoid windshield decals.
+        Vehicle-First Plate Detection:
+        1. First locates vehicle (car, truck, bus) using YOLOv8.
+           If NO vehicle is present, returns empty list immediately!
+        2. Searches for license plates strictly inside the vehicle's bumper region.
+        3. Strictly rejects camera OSD overlay zones ('IPC', timestamps).
         """
-        if car_img is None or car_img.size == 0:
+        if frame is None or frame.size == 0:
             return []
 
-        h, w = car_img.shape[:2]
-        # Restrict ROI: Plates are on the bumper / lower half of the vehicle.
-        # Windshield decals are in the upper 45%, so ignore y < 0.40 * h.
-        roi_y_start = int(h * 0.35)
-        roi = car_img[roi_y_start:, :]
+        frame_h, frame_w = frame.shape[:2]
+        vehicle_boxes = []
 
-        gray_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-        
-        # Morphological gradient to highlight plate borders
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (17, 3))
-        tophat = cv2.morphologyEx(gray_roi, cv2.MORPH_TOPHAT, kernel)
-        
-        # Threshold
-        _, thresh = cv2.threshold(tophat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        
-        # Close gaps
-        close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 5))
-        closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, close_kernel)
-        
-        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
+        # 1. Run YOLOv8 vehicle detection if available
+        if self.yolo is not None:
+            try:
+                # Fast inference on 640 downscaled image
+                results = self.yolo(frame, imgsz=640, verbose=False, conf=0.35)
+                for r in results:
+                    for box in r.boxes:
+                        cls_id = int(box.cls[0])
+                        # Classes: 2: car, 3: motorcycle, 5: bus, 7: truck
+                        if cls_id in [2, 3, 5, 7]:
+                            bx1, by1, bx2, by2 = map(int, box.xyxy[0])
+                            # Only accept realistic vehicle sizes (not tiny distant specs)
+                            vw = bx2 - bx1
+                            vh = by2 - by1
+                            if vw > 0.12 * frame_w and vh > 0.12 * frame_h:
+                                vehicle_boxes.append((bx1, by1, vw, vh))
+            except Exception:
+                pass
+
+            # IF YOLO is active and NO vehicle is in frame, STOP!
+            # Do NOT search on empty road/speed bump!
+            if not vehicle_boxes:
+                return []
+
+        # If no YOLO vehicle detected and YOLO wasn't loaded, fallback to vehicle area
+        if not vehicle_boxes:
+            # Fallback: only lower half of screen, avoiding OSD corners
+            vehicle_boxes = [(int(frame_w * 0.15), int(frame_h * 0.35), int(frame_w * 0.70), int(frame_h * 0.60))]
+
         candidates = []
-        for cnt in contours:
-            x, y, cw, ch = cv2.boundingRect(cnt)
-            # Map back to full car coordinates
-            actual_y = y + roi_y_start
-            
-            crop = car_img[actual_y:actual_y+ch, x:x+cw]
-            valid, reason = self.is_valid_plate_region(crop)
-            if valid:
-                candidates.append(PlateDetectionResult(
-                    bbox=(x, actual_y, cw, ch),
-                    cropped_plate=crop,
-                    confidence=0.90,
-                    is_valid=True
-                ))
+        for (vx, vy, vw, vh) in vehicle_boxes:
+            # Restrict plate search to the lower 50% of the vehicle (bumper / trunk area)
+            roi_y1 = vy + int(vh * 0.45)
+            roi_y2 = min(frame_h, vy + vh)
+            roi_x1 = max(0, vx)
+            roi_x2 = min(frame_w, vx + vw)
+
+            car_crop = frame[roi_y1:roi_y2, roi_x1:roi_x2]
+            if car_crop.size == 0:
+                continue
+
+            gray_roi = cv2.cvtColor(car_crop, cv2.COLOR_BGR2GRAY)
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (17, 3))
+            tophat = cv2.morphologyEx(gray_roi, cv2.MORPH_TOPHAT, kernel)
+            _, thresh = cv2.threshold(tophat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 5))
+            closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, close_kernel)
+            contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+            for cnt in contours:
+                cx, cy, cw, ch = cv2.boundingRect(cnt)
+                abs_x = roi_x1 + cx
+                abs_y = roi_y1 + cy
+
+                # Check if it hits camera watermark zones ('IPC')
+                if self.is_in_camera_watermark_zone(abs_x, abs_y, cw, ch, frame_w, frame_h):
+                    continue
+
+                plate_candidate_crop = frame[abs_y:abs_y+ch, abs_x:abs_x+cw]
+                valid, reason = self.is_valid_plate_region(plate_candidate_crop)
+                if valid:
+                    candidates.append(PlateDetectionResult(
+                        bbox=(abs_x, abs_y, cw, ch),
+                        cropped_plate=plate_candidate_crop,
+                        confidence=0.92,
+                        is_valid=True
+                    ))
 
         return candidates

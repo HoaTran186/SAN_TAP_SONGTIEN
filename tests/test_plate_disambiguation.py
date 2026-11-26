@@ -29,5 +29,15 @@ class TestPlateDisambiguation(unittest.TestCase):
         result = self.ocr.read_plate(img)
         self.assertEqual(result, "63A-254.37", f"Expected '63A-254.37' but got '{result}'")
 
+    def test_reject_ipc_watermark_and_non_plate_strings(self):
+        """
+        Verify that camera watermark text 'IPC' or non-plate words
+        are strictly rejected and return None!
+        """
+        self.assertIsNone(self.ocr.format_plate("IPC"))
+        self.assertIsNone(self.ocr.format_plate("ZALO0853783912"))
+        self.assertIsNone(self.ocr.format_plate("XE"))
+        self.assertIsNone(self.ocr.format_plate("CACHANG"))
+
 if __name__ == "__main__":
     unittest.main()
