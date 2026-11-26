@@ -19,6 +19,7 @@ from src.vision.plate_detector import PlateDetector
 from src.vision.plate_ocr import PlateOCR
 from src.vision.plate_cooldown import PlateCooldownManager
 from src.tracker.yard_tracker import YardTracker
+from src.vision.yolo11_anpr import YOLO11ANPR
 
 app = FastAPI(title=settings.APP_NAME)
 
@@ -41,6 +42,7 @@ app.mount("/recordings", StaticFiles(directory=str(RECORDINGS_DIR)), name="recor
 # Vision & Tracking components
 cooldown_mgr = PlateCooldownManager(settings.PLATE_COOLDOWN_SECONDS)
 yard_tracker = YardTracker(cooldown_manager=cooldown_mgr)
+yolo11_anpr = YOLO11ANPR()
 plate_detector = PlateDetector()
 plate_ocr = PlateOCR()
 
@@ -92,20 +94,52 @@ def anpr_monitor_worker():
                 if frame is None:
                     continue
 
+                cam_name = "Cổng Vào" if direction == "IN" else "Cổng Ra"
+
+                # Check if 2-stage YOLOv11 (Plate + Char) is available
+                if yolo11_anpr.plate_model is not None and yolo11_anpr.char_model is not None:
+                    candidates = yolo11_anpr.detect_plates(frame)
+                    for cand in candidates:
+                        detected_plate = yolo11_anpr.recognize_characters(cand.cropped_plate)
+                        if detected_plate:
+                            is_cool, _ = cooldown_mgr.is_on_cooldown(detected_plate, now)
+                            if is_cool:
+                                break
+
+                            print(f"[YOLO11 ANPR] 🎯 {cam_name}: Bắt được biển số [{detected_plate}]")
+                            ts_str = time.strftime("%Y%m%d_%H%M%S")
+                            clean_p = detected_plate.replace("-", "_").replace(".", "_")
+                            overview_name = f"car_{direction}_{clean_p}_{ts_str}.jpg"
+                            plate_name = f"plate_{direction}_{clean_p}_{ts_str}.jpg"
+
+                            overview_abs = os.path.join(settings.RECORDINGS_DIR, overview_name)
+                            plate_abs = os.path.join(settings.RECORDINGS_DIR, plate_name)
+                            cv2.imwrite(overview_abs, frame)
+                            cv2.imwrite(plate_abs, cand.cropped_plate)
+
+                            res = yard_tracker.process_detection(
+                                plate_number=detected_plate,
+                                direction=direction,
+                                overview_img=f"/recordings/{overview_name}",
+                                plate_img=f"/recordings/{plate_name}",
+                                now=now
+                            )
+                            if res:
+                                print(f"[YOLO11 ANPR] ✅ Đã lưu bản ghi {direction} cho [{detected_plate}]! Đang trong sân: {res.get('active_count', 0)} xe")
+                            break
+                    continue
+
+                # Fallback: Vehicle-First + Bumper OCR
                 candidates = plate_detector.detect_plates_from_frame(frame)
                 if candidates:
-                    cam_name = "Cổng Vào" if direction == "IN" else "Cổng Ra"
                     for idx, cand in enumerate(candidates):
                         detected_plate = plate_ocr.read_plate(cand.cropped_plate)
                         if detected_plate:
-                            # Check cooldown first
                             is_cool, remaining = cooldown_mgr.is_on_cooldown(detected_plate, now)
                             if is_cool:
-                                # Suppress repeat log spam
                                 break
 
                             print(f"[ANPR] 🎯 {cam_name}: Phát hiện biển số [{detected_plate}]")
-                            # Save snapshots
                             ts_str = time.strftime("%Y%m%d_%H%M%S")
                             clean_p = detected_plate.replace("-", "_").replace(".", "_")
                             overview_name = f"car_{direction}_{clean_p}_{ts_str}.jpg"

@@ -37,6 +37,10 @@ class Settings(BaseModel):
 
     # Model settings
     MODELS_DIR: str = str(MODELS_DIR)
-    YOLO_MODEL_PATH: str = "D:/AI/yolov8n.pt" if os.path.exists("D:/AI/yolov8n.pt") else str(MODELS_DIR / "yolov8n.pt")
+    YOLO_MODEL_PATH: str = "D:/AI/yolov8n.pt" if os.path.exists("D:/AI/yolov8n.pt") else str(BASE_DIR / "models" / "yolov8n.pt")
+
+    # YOLOv11 2-Stage ANPR Models (Plate Detector & Character Recognizer)
+    YOLO_PLATE_MODEL_PATH: str = str(BASE_DIR / "models" / "yolo11_plate.pt")
+    YOLO_CHAR_MODEL_PATH: str = str(BASE_DIR / "models" / "yolo11_char.pt")
 
 settings = Settings()
