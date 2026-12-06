@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Quét CCCD Giáo Viên & Học Viên - Sông Tiền</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .card { background: #131d31; border: 1px solid #1e293b; border-radius: 16px; }
+    #qr-reader video { border-radius: 12px !important; object-fit: cover !important; }
+    #qr-reader { border: none !important; }
+  </style>
+</head>
+<body class="min-h-screen p-4 pb-10 flex flex-col items-center">
+  <div class="w-full max-w-md space-y-4">
+    <!-- Header -->
+    <div class="card p-4 flex items-center justify-between shadow-lg">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center text-xl font-black shadow">
+          <i class="fa-solid fa-id-card"></i>
+        </div>
+        <div>
+          <p class="text-[11px] text-slate-400 font-semibold uppercase tracking-wide">Sân Tập Lái Sông Tiền</p>
+          <h1 class="text-base font-black text-white">Quét CCCD Xe Vào Sân</h1>
+        </div>
+      </div>
+      <span id="statusBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+        Đang tải...
+      </span>
+    </div>
+
+    <!-- Vehicle Session Info -->
+    <div id="vehicleCard" class="card p-4 bg-gradient-to-br from-slate-900 to-slate-950 border-emerald-500/40 shadow-lg">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="text-[11px] text-slate-400 uppercase font-semibold">Biển Số Xe Vào</p>
+          <p id="plateDisplay" class="text-3xl font-black font-mono text-emerald-400 tracking-wider mt-0.5">---</p>
+        </div>
+        <div class="text-right">
+          <p class="text-[11px] text-slate-400 uppercase font-semibold">Bắt Đầu Tính Giờ</p>
+          <p id="inTimeDisplay" class="text-xs font-mono text-amber-300 mt-1">Chờ đủ 2 CCCD</p>
+        </div>
+      </div>
+      <p id="timerNoticeText" class="text-[11px] text-amber-300/90 mt-2 pt-2 border-t border-slate-800/80">
+        <i class="fa-solid fa-stopwatch mr-1"></i> Bắt buộc quét xong <b>CCCD Giáo viên</b> rồi đến <b>CCCD Học viên</b> mới bắt đầu tính giờ phiên tập.
+      </p>
+    </div>
+
+    <!-- 2-Step Progress Indicator -->
+    <div class="grid grid-cols-2 gap-3">
+      <button type="button" onclick="selectStep('teacher')" id="stepBtnTeacher"
+              class="card p-3 text-left transition border-2 border-emerald-500 bg-emerald-500/10">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[11px] font-bold uppercase text-emerald-400">Bước 1</span>
+          <i id="stepIconTeacher" class="fa-regular fa-circle text-slate-400"></i>
+        </div>
+        <p class="text-sm font-bold text-white">CCCD Giáo Viên</p>
+        <p id="stepSubTeacher" class="text-[11px] text-slate-400 truncate mt-0.5">Chưa quét</p>
+      </button>
+
+      <button type="button" onclick="selectStep('student')" id="stepBtnStudent"
+              class="card p-3 text-left transition border-2 border-slate-800">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[11px] font-bold uppercase text-blue-400">Bước 2</span>
+          <i id="stepIconStudent" class="fa-regular fa-circle text-slate-500"></i>
+        </div>
+        <p class="text-sm font-bold text-white">CCCD Học Viên</p>
+        <p id="stepSubStudent" class="text-[11px] text-slate-400 truncate mt-0.5">Chờ bước 1</p>
+      </button>
+    </div>
+
+    <!-- Feedback Toast -->
+    <div id="alertBox" class="hidden p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2.5"></div>
+
+    <!-- Completed Summary Section -->
+    <div id="completedSection" class="hidden card p-5 border-2 border-emerald-500/60 bg-emerald-950/20 space-y-4">
+      <div class="text-center">
+        <div class="w-14 h-14 mx-auto rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-400 text-2xl mb-2">
+          <i class="fa-solid fa-check"></i>
+        </div>
+        <h2 class="text-lg font-black text-emerald-400">Hoàn Tất — Đã Bắt Đầu Tính Giờ!</h2>
+        <p id="completedTimerText" class="text-xs text-emerald-200 font-mono mt-1">Bắt đầu tính giờ: --:--:--</p>
+        <p class="text-xs text-slate-300 mt-1">Thông tin Giáo viên và Học viên đã được đồng bộ về màn hình trung tâm.</p>
+      </div>
+
+      <div class="space-y-2.5 text-xs">
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800">
+          <div class="flex justify-between items-center mb-1">
+            <span class="font-bold text-emerald-400 uppercase text-[11px]"><i class="fa-solid fa-chalkboard-user mr-1"></i> Giáo Viên</span>
+            <button onclick="selectStep('teacher', true)" class="text-[11px] text-amber-400 underline">Quét lại</button>
+          </div>
+          <p id="summaryTeacherName" class="text-sm font-bold text-white">-</p>
+          <p id="summaryTeacherCccd" class="font-mono text-slate-300 mt-0.5">CCCD: -</p>
+        </div>
+
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800">
+          <div class="flex justify-between items-center mb-1">
+            <span class="font-bold text-blue-400 uppercase text-[11px]"><i class="fa-solid fa-user-graduate mr-1"></i> Học Viên</span>
+            <button onclick="selectStep('student', true)" class="text-[11px] text-amber-400 underline">Quét lại</button>
+          </div>
+          <p id="summaryStudentName" class="text-sm font-bold text-white">-</p>
+          <p id="summaryStudentCccd" class="font-mono text-slate-300 mt-0.5">CCCD: -</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Scanner Section -->
+    <div id="scannerSection" class="card p-4 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <span id="activeStepBadge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500 text-slate-950 uppercase">Bước 1 / 2</span>
+          <h2 id="activeStepTitle" class="text-base font-black text-white mt-1">Quét CCCD Giáo Viên</h2>
+        </div>
+        <i id="activeStepIcon" class="fa-solid fa-chalkboard-user text-2xl text-emerald-400"></i>
+      </div>
+
+      <!-- Current scanned preview if re-scanning -->
+      <div id="existingRoleInfo" class="hidden p-3 rounded-xl bg-slate-900/80 border border-slate-700 text-xs">
+        <p class="text-slate-400">Thông tin hiện tại:</p>
+        <p id="existingRoleText" class="text-white font-bold mt-0.5"></p>
+      </div>
+
+      <!-- Method 1: Instant Photo Capture (Works 100% on HTTP LAN & HTTPS!) -->
+      <div class="space-y-2">
+        <label for="cccdPhotoInput"
+               class="w-full py-3.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 active:scale-[0.99] text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-500/20 transition">
+          <i class="fa-solid fa-camera text-lg"></i>
+          <span id="captureBtnLabel">Chụp Ảnh Mã QR Trên Thẻ CCCD</span>
+        </label>
+        <input id="cccdPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoSelected(event)" />
+        <p class="text-[11px] text-slate-400 text-center">
+          Mẹo: Hướng camera rõ nét vào <b>mã QR ở góc trên bên phải</b> mặt trước thẻ CCCD.
+        </p>
+      </div>
+
+      <!-- Loading Spinner -->
+      <div id="decodeLoading" class="hidden py-3 text-center text-xs text-amber-300 font-semibold flex items-center justify-center gap-2">
+        <i class="fa-solid fa-spinner fa-spin text-base"></i>
+        <span>Đang giải mã mã QR trên thẻ CCCD...</span>
+      </div>
+
+      <!-- Method 2: Live Camera Scanner (Works on HTTPS / localhost) -->
+      <div class="border-t border-slate-800 pt-3 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-300"><i class="fa-solid fa-qrcode text-cyan-400 mr-1.5"></i>Quét Camera Trực Tiếp</span>
+          <button type="button" id="toggleLiveCamBtn" onclick="toggleLiveCamera()"
+                  class="text-xs px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 font-bold transition">
+            <i class="fa-solid fa-video mr-1"></i> Mở Camera Live
+          </button>
+        </div>
+        <div id="httpsHint" class="hidden text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
+          <i class="fa-solid fa-circle-info mr-1"></i>
+          Trình duyệt chặn mở camera trực tiếp trên kết nối HTTP nội bộ. Hãy dùng nút <b>"Chụp Ảnh Mã QR Trên Thẻ CCCD"</b> màu xanh phía trên (hoạt động tức thì trên mọi điện thoại)!
+        </div>
+        <div id="qr-reader" class="w-full overflow-hidden rounded-xl bg-black hidden"></div>
+        <div id="qr-file-scanner" class="hidden"></div>
+      </div>
+
+      <!-- Method 3: Manual Fallback Form -->
+      <div class="border-t border-slate-800 pt-3">
+        <button type="button" onclick="toggleManualForm()" class="w-full flex items-center justify-between text-xs text-slate-400 hover:text-white py-1">
+          <span><i class="fa-solid fa-keyboard mr-1.5"></i>Nhập tay dự phòng (nếu mã QR bị mờ/xước)</span>
+          <i id="manualChevron" class="fa-solid fa-chevron-down"></i>
+        </button>
+
+        <form id="manualForm" onsubmit="submitManualForm(event)" class="hidden mt-3 space-y-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Số CCCD (12 chữ số) *</label>
+            <input type="text" id="manualCccd" inputmode="numeric" required placeholder="082095001234"
+                   class="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-sm focus:outline-none focus:border-emerald-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Họ và Tên *</label>
+            <input type="text" id="manualName" required placeholder="Nguyễn Văn A"
+                   class="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-emerald-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Ngày sinh (tùy chọn)</label>
+            <input type="text" id="manualDob" placeholder="15/05/1995"
+                   class="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-sm focus:outline-none focus:border-emerald-400" />
+          </div>
+          <button type="submit"
+                  class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm transition">
+            <i class="fa-solid fa-floppy-disk mr-1"></i> Lưu Thông Tin
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const pathParts = window.location.pathname.split("/").filter(Boolean);
+    const sessionUuid = pathParts[pathParts.length - 1];
+
+    let sessionData = null;
+    let currentRole = "teacher"; // 'teacher' or 'student'
+    let liveScanner = null;
+    let liveScannerRunning = false;
+    let isSubmitting = false;
+
+    function showAlert(message, type = "info") {
+      const box = document.getElementById("alertBox");
+      box.classList.remove("hidden");
+      if (type === "success") {
+        box.className = "p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/40";
+        box.innerHTML = `<i class="fa-solid fa-circle-check text-base mt-0.5"></i><span>${message}</span>`;
+      } else if (type === "error") {
+        box.className = "p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2.5 bg-rose-500/15 text-rose-300 border border-rose-500/40";
+        box.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-base mt-0.5"></i><span>${message}</span>`;
+      } else {
+        box.className = "p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2.5 bg-blue-500/15 text-blue-300 border border-blue-500/40";
+        box.innerHTML = `<i class="fa-solid fa-circle-info text-base mt-0.5"></i><span>${message}</span>`;
+      }
+    }
+
+    function hideAlert() {
+      document.getElementById("alertBox").classList.add("hidden");
+    }
+
+    async function loadSession(keepRole = false) {
+      try {
+        const res = await fetch(`/api/sessions/${sessionUuid}`);
+        if (!res.ok) {
+          showAlert("Không tìm thấy phiên xe này hoặc phiên đã bị xóa!", "error");
+          document.getElementById("scannerSection").classList.add("hidden");
+          return;
+        }
+        sessionData = await res.json();
+        renderSessionUI(keepRole);
+      } catch (e) {
+        showAlert("Không thể kết nối tới máy chủ. Vui lòng kiểm tra cùng mạng Wi-Fi!", "error");
+      }
+    }
+
+    function renderSessionUI(keepRole = false) {
+      if (!sessionData) return;
+      document.getElementById("plateDisplay").textContent = sessionData.plate_number || "---";
+
+      const hasTeacher = Boolean(sessionData.teacher_cccd || sessionData.teacher_name);
+      const hasStudent = Boolean(sessionData.student_cccd || sessionData.student_name);
+      const timerStarted = Boolean(sessionData.timer_started_at);
+
+      const inTimeEl = document.getElementById("inTimeDisplay");
+      const timerNotice = document.getElementById("timerNoticeText");
+      if (timerStarted) {
+        inTimeEl.textContent = sessionData.timer_started_at;
+        inTimeEl.className = "text-xs font-mono text-emerald-300 font-bold mt-1";
+        timerNotice.className = "text-[11px] text-emerald-300 mt-2 pt-2 border-t border-slate-800/80 font-semibold";
+        timerNotice.innerHTML = `<i class="fa-solid fa-stopwatch mr-1"></i> Phiên tập đã bắt đầu tính giờ từ <b>${sessionData.timer_started_at}</b>.`;
+        document.getElementById("completedTimerText").textContent = `⏱️ Bắt đầu tính giờ: ${sessionData.timer_started_at}`;
+      } else {
+        inTimeEl.textContent = "Chưa tính giờ";
+        inTimeEl.className = "text-xs font-mono text-amber-300 font-semibold mt-1";
+        timerNotice.className = "text-[11px] text-amber-300/90 mt-2 pt-2 border-t border-slate-800/80";
+        timerNotice.innerHTML = `<i class="fa-solid fa-stopwatch mr-1"></i> Bắt buộc quét xong <b>CCCD Giáo viên</b> rồi đến <b>CCCD Học viên</b> mới bắt đầu tính giờ phiên tập.`;
+      }
+
+      // Update top status badge
+      const statusBadge = document.getElementById("statusBadge");
+      if (hasTeacher && hasStudent) {
+        statusBadge.textContent = "Đang Tính Giờ";
+        statusBadge.className = "text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+      } else if (hasTeacher) {
+        statusBadge.textContent = "Chờ Học Viên";
+        statusBadge.className = "text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40";
+      } else {
+        statusBadge.textContent = "Chờ Giáo Viên";
+        statusBadge.className = "text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40";
+      }
+
+      // Step 1 card
+      document.getElementById("stepSubTeacher").textContent = hasTeacher
+        ? `${sessionData.teacher_name || ""} (${sessionData.teacher_cccd || ""})`
+        : "Bắt buộc quét trước";
+      document.getElementById("stepIconTeacher").className = hasTeacher
+        ? "fa-solid fa-circle-check text-emerald-400 text-base"
+        : "fa-regular fa-circle text-slate-400";
+
+      // Step 2 card (locked visually until teacher scanned)
+      document.getElementById("stepSubStudent").textContent = hasStudent
+        ? `${sessionData.student_name || ""} (${sessionData.student_cccd || ""})`
+        : (hasTeacher ? "Sẵn sàng quét" : "Khóa — Chờ bước 1");
+      document.getElementById("stepIconStudent").className = hasStudent
+        ? "fa-solid fa-circle-check text-blue-400 text-base"
+        : (hasTeacher ? "fa-regular fa-circle text-blue-400" : "fa-solid fa-lock text-slate-500 text-xs");
+
+      // Summary section
+      document.getElementById("summaryTeacherName").textContent = sessionData.teacher_name || "-";
+      document.getElementById("summaryTeacherCccd").textContent = `CCCD: ${sessionData.teacher_cccd || "-"}` + (sessionData.teacher_dob ? ` • NS: ${sessionData.teacher_dob}` : "");
+      document.getElementById("summaryStudentName").textContent = sessionData.student_name || "-";
+      document.getElementById("summaryStudentCccd").textContent = `CCCD: ${sessionData.student_cccd || "-"}` + (sessionData.student_dob ? ` • NS: ${sessionData.student_dob}` : "");
+
+      if (!keepRole) {
+        if (hasTeacher && hasStudent) {
+          document.getElementById("completedSection").classList.remove("hidden");
+          document.getElementById("scannerSection").classList.add("hidden");
+          stopLiveCamera();
+          updateStepHighlights(null);
+          return;
+        } else if (!hasTeacher) {
+          currentRole = "teacher";
+        } else {
+          currentRole = "student";
+        }
+      }
+
+      document.getElementById("completedSection").classList.add("hidden");
+      document.getElementById("scannerSection").classList.remove("hidden");
+      applyActiveRoleUI();
+    }
+
+    function selectStep(role, forceOpenScanner = false) {
+      // Bắt buộc phải quét CCCD Giáo viên (Bước 1) trước khi chuyển sang Học viên (Bước 2)
+      const hasTeacher = Boolean(sessionData && (sessionData.teacher_cccd || sessionData.teacher_name));
+      if (role === "student" && !hasTeacher) {
+        showAlert("Bắt buộc phải quét CCCD Giáo viên (Bước 1) trước khi quét CCCD Học viên!", "error");
+        return;
+      }
+      currentRole = role;
+      hideAlert();
+      document.getElementById("completedSection").classList.add("hidden");
+      document.getElementById("scannerSection").classList.remove("hidden");
+      applyActiveRoleUI();
+    }
+
+    function updateStepHighlights(activeRole) {
+      const btnT = document.getElementById("stepBtnTeacher");
+      const btnS = document.getElementById("stepBtnStudent");
+      btnT.className = activeRole === "teacher"
+        ? "card p-3 text-left transition border-2 border-emerald-500 bg-emerald-500/10"
+        : "card p-3 text-left transition border-2 border-slate-800 hover:border-slate-700";
+      btnS.className = activeRole === "student"
+        ? "card p-3 text-left transition border-2 border-blue-500 bg-blue-500/10"
+        : "card p-3 text-left transition border-2 border-slate-800 hover:border-slate-700";
+    }
+
+    function applyActiveRoleUI() {
+      updateStepHighlights(currentRole);
+      const badge = document.getElementById("activeStepBadge");
+      const title = document.getElementById("activeStepTitle");
+      const icon = document.getElementById("activeStepIcon");
+      const btnLabel = document.getElementById("captureBtnLabel");
+      const existingBox = document.getElementById("existingRoleInfo");
+      const existingText = document.getElementById("existingRoleText");
+
+      if (currentRole === "teacher") {
+        badge.textContent = "Bước 1 / 2";
+        badge.className = "text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500 text-slate-950 uppercase";
+        title.textContent = "Quét CCCD Giáo Viên";
+        icon.className = "fa-solid fa-chalkboard-user text-2xl text-emerald-400";
+        btnLabel.textContent = "Chụp Ảnh CCCD Giáo Viên";
+        if (sessionData && sessionData.teacher_cccd) {
+          existingBox.classList.remove("hidden");
+          existingText.textContent = `${sessionData.teacher_name || ""} (${sessionData.teacher_cccd})`;
+        } else {
+          existingBox.classList.add("hidden");
+        }
+      } else {
+        badge.textContent = "Bước 2 / 2";
+        badge.className = "text-[11px] font-bold px-2 py-0.5 rounded bg-blue-500 text-slate-950 uppercase";
+        title.textContent = "Quét CCCD Học Viên";
+        icon.className = "fa-solid fa-user-graduate text-2xl text-blue-400";
+        btnLabel.textContent = "Chụp Ảnh CCCD Học Viên";
+        if (sessionData && sessionData.student_cccd) {
+          existingBox.classList.remove("hidden");
+          existingText.textContent = `${sessionData.student_name || ""} (${sessionData.student_cccd})`;
+        } else {
+          existingBox.classList.add("hidden");
+        }
+      }
+
+      // Clear manual inputs
+      document.getElementById("manualCccd").value = "";
+      document.getElementById("manualName").value = "";
+      document.getElementById("manualDob").value = "";
+    }
+
+    async function submitScannedPayload(payload) {
+      if (isSubmitting) return;
+      isSubmitting = true;
+      try {
+        const res = await fetch(`/api/sessions/${sessionUuid}/scan-cccd`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: currentRole, ...payload })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showAlert(data.detail || "Lỗi khi lưu thông tin CCCD.", "error");
+          return;
+        }
+        if (navigator.vibrate) navigator.vibrate(150);
+        sessionData = data.session;
+        showAlert(data.message, "success");
+
+        if (data.next_step === "student") {
+          currentRole = "student";
+          renderSessionUI(true);
+        } else if (data.next_step === "done") {
+          await stopLiveCamera();
+          renderSessionUI(false);
+        } else {
+          renderSessionUI(false);
+        }
+      } catch (e) {
+        showAlert("Mất kết nối máy chủ khi lưu CCCD. Vui lòng thử lại!", "error");
+      } finally {
+        isSubmitting = false;
+      }
+    }
+
+    async function handlePhotoSelected(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = ""; // reset so user can capture again
+      if (!file) return;
+
+      hideAlert();
+      document.getElementById("decodeLoading").classList.remove("hidden");
+
+      try {
+        // 1. Thử giải mã ngay trên trình duyệt điện thoại bằng html5-qrcode
+        let decodedText = null;
+        try {
+          const fileQr = new Html5Qrcode("qr-file-scanner");
+          decodedText = await fileQr.scanFile(file, false);
+          try { fileQr.clear(); } catch (_) {}
+        } catch (clientErr) {
+          decodedText = null;
+        }
+
+        if (decodedText) {
+          document.getElementById("decodeLoading").classList.add("hidden");
+          await submitScannedPayload({ raw_qr: decodedText });
+          return;
+        }
+
+        // 2. Dự phòng: Nén nhẹ ảnh và gửi lên máy chủ để OpenCV giải mã (hỗ trợ cắt góc trên phải CCCD)
+        const base64Img = await compressImageToBase64(file, 1600);
+        const res = await fetch("/api/decode-cccd-qr-image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image_base64: base64Img })
+        });
+        const data = await res.json();
+        document.getElementById("decodeLoading").classList.add("hidden");
+
+        if (!res.ok || !data.success) {
+          showAlert(data.detail || "Không đọc được mã QR từ ảnh chụp. Hãy chụp gần và rõ góc mã QR trên thẻ CCCD!", "error");
+          return;
+        }
+
+        await submitScannedPayload({ raw_qr: data.parsed.raw_qr });
+      } catch (err) {
+        document.getElementById("decodeLoading").classList.add("hidden");
+        showAlert("Không thể xử lý ảnh chụp. Vui lòng thử lại hoặc nhập tay bên dưới!", "error");
+      }
+    }
+
+    function compressImageToBase64(file, maxDim = 1600) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (Math.max(w, h) > maxDim) {
+              const scale = maxDim / Math.max(w, h);
+              w = Math.round(w * scale);
+              h = Math.round(h * scale);
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL("image/jpeg", 0.9));
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function toggleLiveCamera() {
+      if (liveScannerRunning) {
+        await stopLiveCamera();
+        return;
+      }
+
+      if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+        document.getElementById("httpsHint").classList.remove("hidden");
+        return;
+      }
+
+      hideAlert();
+      const readerEl = document.getElementById("qr-reader");
+      readerEl.classList.remove("hidden");
+      const btn = document.getElementById("toggleLiveCamBtn");
+      btn.innerHTML = `<i class="fa-solid fa-stop mr-1"></i> Tắt Camera`;
+
+      try {
+        liveScanner = new Html5Qrcode("qr-reader");
+        await liveScanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          async (decodedText) => {
+            if (isSubmitting) return;
+            await submitScannedPayload({ raw_qr: decodedText });
+          },
+          () => {}
+        );
+        liveScannerRunning = true;
+      } catch (err) {
+        readerEl.classList.add("hidden");
+        btn.innerHTML = `<i class="fa-solid fa-video mr-1"></i> Mở Camera Live`;
+        document.getElementById("httpsHint").classList.remove("hidden");
+        showAlert("Không thể mở camera trực tiếp trên trình duyệt này. Vui lòng dùng nút Chụp Ảnh phía trên!", "error");
+      }
+    }
+
+    async function stopLiveCamera() {
+      if (liveScanner && liveScannerRunning) {
+        try {
+          await liveScanner.stop();
+          liveScanner.clear();
+        } catch (_) {}
+      }
+      liveScannerRunning = false;
+      document.getElementById("qr-reader").classList.add("hidden");
+      document.getElementById("toggleLiveCamBtn").innerHTML = `<i class="fa-solid fa-video mr-1"></i> Mở Camera Live`;
+    }
+
+    function toggleManualForm() {
+      const form = document.getElementById("manualForm");
+      const icon = document.getElementById("manualChevron");
+      form.classList.toggle("hidden");
+      icon.className = form.classList.contains("hidden") ? "fa-solid fa-chevron-down" : "fa-solid fa-chevron-up";
+    }
+
+    async function submitManualForm(event) {
+      event.preventDefault();
+      const cccd = document.getElementById("manualCccd").value.trim();
+      const full_name = document.getElementById("manualName").value.trim();
+      const dob = document.getElementById("manualDob").value.trim();
+      if (!cccd || !full_name) {
+        showAlert("Vui lòng nhập đầy đủ Số CCCD và Họ tên.", "error");
+        return;
+      }
+      await submitScannedPayload({ cccd, full_name, dob });
+    }
+
+    window.onload = () => {
+      if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+        document.getElementById("httpsHint").classList.remove("hidden");
+      }
+      loadSession(false);
+    };
+  </script>
+</body>
+</html>

@@ -6,6 +6,7 @@
   <title>Hệ Thống Bắt Biển Số Xe Ra Vào - Sông Tiền</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .camera-card { background: #131d31; border: 1px solid #1e293b; border-radius: 14px; overflow: hidden; position: relative; }
@@ -34,9 +35,14 @@
 
     <!-- Live Counter Badge & Status -->
     <div class="flex flex-wrap items-center gap-3 mt-3 sm:mt-0">
+      <div class="flex items-center space-x-2 text-xs bg-amber-500/10 px-3.5 py-2 rounded-xl border border-amber-500/30 text-amber-300">
+        <i class="fa-solid fa-qrcode text-amber-400 text-sm"></i>
+        <span>Chờ quét CCCD: <b id="waitingCccdCount" class="text-base text-white ml-1">0</b> xe</span>
+      </div>
+
       <div class="flex items-center space-x-2 text-xs bg-emerald-500/10 px-3.5 py-2 rounded-xl border border-emerald-500/30 text-emerald-300">
-        <i class="fa-solid fa-warehouse text-emerald-400 text-sm"></i>
-        <span>Xe đang trong sân: <b id="activeYardCount" class="text-base text-white ml-1">0</b> xe</span>
+        <i class="fa-solid fa-stopwatch text-emerald-400 text-sm"></i>
+        <span>Đang tính giờ: <b id="activeYardCount" class="text-base text-white ml-1">0</b> xe</span>
       </div>
 
       <div class="flex items-center space-x-2 text-xs bg-slate-900/90 px-3 py-2 rounded-xl border border-slate-800">
@@ -45,7 +51,7 @@
       </div>
 
       <div class="text-xs bg-slate-900/90 px-3 py-2 rounded-xl border border-slate-800 text-slate-300">
-        Cooldown: <span class="font-bold text-amber-400">45s</span>
+        Đang ghi: <span class="font-bold text-emerald-400">Tự Động Bắt Biển Số</span>
       </div>
     </div>
   </header>
@@ -67,15 +73,25 @@
         </div>
       </div>
 
-      <!-- Comparison Thumbnails -->
+      <!-- Comparison Thumbnails & Quick QR Action -->
       <div class="flex items-center gap-3">
+        <div id="alertQrActionBox" class="hidden">
+          <button id="alertOpenQrBtn" type="button" onclick="openCurrentAlertQr()"
+                  class="px-3.5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-cyan-500/25 transition">
+            <i class="fa-solid fa-qrcode text-lg"></i>
+            <span class="text-left leading-tight">
+              <span class="block">Hiện Mã QR</span>
+              <span class="text-[10px] font-semibold opacity-80">Quét CCCD GV &amp; HV</span>
+            </span>
+          </button>
+        </div>
         <div class="text-center">
           <p class="text-[10px] text-slate-400 mb-1">Ảnh Cắt Biển Số</p>
-          <img id="alertPlateImg" src="" alt="Biển số" class="h-12 w-28 rounded border border-slate-700 bg-black object-contain">
+          <img id="alertPlateImg" src="" alt="Biển số" class="h-16 w-32 rounded border border-slate-700 bg-black object-contain cursor-pointer" onclick="openModal(this.src, 'Ảnh Cắt Biển Số')">
         </div>
         <div class="text-center">
           <p class="text-[10px] text-slate-400 mb-1">Toàn Cảnh Xe</p>
-          <img id="alertOverviewImg" src="" alt="Toàn cảnh xe" class="h-12 w-24 rounded border border-slate-700 bg-black object-cover">
+          <img id="alertOverviewImg" src="" alt="Toàn cảnh xe" class="h-16 w-32 rounded border border-slate-700 bg-black object-cover cursor-pointer" onclick="openModal(this.src, 'Ảnh Toàn Cảnh Xe')">
         </div>
       </div>
     </div>
@@ -103,7 +119,7 @@
         </div>
       </div>
       <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center border-t border-slate-800/80">
-        <span>RTSP: 113.161.243.40:55233</span>
+        <span>RTSP: 113.161.243.40:55231</span>
         <span class="text-emerald-400 font-medium"><i class="fa-solid fa-circle text-[8px]"></i> Đang ghi hình trực tiếp</span>
       </div>
     </div>
@@ -118,7 +134,7 @@
           </span>
         </div>
         <span class="text-xs px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-semibold font-mono">
-          RTSP :55231
+          RTSP :55233
         </span>
       </div>
       <div class="aspect-video bg-black flex items-center justify-center overflow-hidden relative">
@@ -128,7 +144,7 @@
         </div>
       </div>
       <div class="p-3 bg-slate-900/80 text-xs text-slate-400 flex justify-between items-center border-t border-slate-800/80">
-        <span>RTSP: 113.161.243.40:55231</span>
+        <span>RTSP: 113.161.243.40:55233</span>
         <span class="text-blue-400 font-medium"><i class="fa-solid fa-circle text-[8px]"></i> Đang ghi hình trực tiếp</span>
       </div>
     </div>
@@ -143,7 +159,14 @@
         </h2>
         <p class="text-xs text-slate-400">Ghi nhận chính xác Giờ Vào, Giờ Ra, Thời Gian Lưu Sân và hình ảnh đối chiếu</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="text-xs px-3 py-2 bg-slate-900/90 text-cyan-300 rounded-xl border border-cyan-500/30 flex items-center gap-2 cursor-pointer select-none">
+          <input type="checkbox" id="autoOpenQrToggle" checked class="accent-cyan-400 w-3.5 h-3.5" />
+          <span>Tự hiện mã QR khi xe vào</span>
+        </label>
+        <button onclick="openManualEntryPrompt()" class="text-xs px-3.5 py-2 bg-cyan-500/20 hover:bg-cyan-500 text-cyan-200 hover:text-slate-950 rounded-xl border border-cyan-500/40 font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <i class="fa-solid fa-qrcode"></i> Tạo Xe Vào &amp; QR
+        </button>
         <button onclick="clearData()" class="text-xs px-3.5 py-2 bg-rose-600/25 hover:bg-rose-600 text-rose-200 rounded-xl border border-rose-500/40 transition flex items-center gap-1.5 shadow-sm">
           <i class="fa-solid fa-trash-can"></i> Xóa Dữ Liệu Test
         </button>
@@ -158,17 +181,19 @@
         <thead class="bg-slate-800/80 text-slate-400 uppercase text-[10px] tracking-wider font-semibold">
           <tr>
             <th class="p-3">Biển Số Xe</th>
-            <th class="p-3">Giờ Vào</th>
+            <th class="p-3">Giáo Viên &amp; Học Viên (CCCD)</th>
+            <th class="p-3">Giờ Bắt Đầu Tính Giờ</th>
             <th class="p-3">Giờ Ra</th>
             <th class="p-3">Thời Gian Trong Sân</th>
-            <th class="p-3">Ảnh Khi Vào</th>
-            <th class="p-3">Ảnh Khi Ra</th>
+            <th class="p-3">Ảnh Cắt Biển Số</th>
+            <th class="p-3">Ảnh Toàn Cảnh Xe</th>
             <th class="p-3">Trạng Thái</th>
+            <th class="p-3 text-center">Thao Tác</th>
           </tr>
         </thead>
         <tbody id="sessionsTableBody" class="divide-y divide-slate-800/60">
           <tr>
-            <td colspan="7" class="p-6 text-center text-slate-500">Đang tải nhật ký xe...</td>
+            <td colspan="9" class="p-6 text-center text-slate-500">Đang tải nhật ký xe...</td>
           </tr>
         </tbody>
       </table>
@@ -188,8 +213,146 @@
     </div>
   </div>
 
+  <!-- Modal Sửa Biển Số & Giờ Vào/Ra (Tự động rút kinh nghiệm) -->
+  <div id="editSessionModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeEditModal()">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center mb-4 border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-pen-to-square text-amber-400"></i>
+          Sửa Thông Tin Phiên Xe
+        </h3>
+        <button onclick="closeEditModal()" class="text-slate-400 hover:text-white text-lg"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="editSessionForm" onsubmit="saveEditSession(event)" class="space-y-4">
+        <input type="hidden" id="editSessionUuid" />
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Biển Số Xe (Ví dụ: 63A-315.37)</label>
+          <input type="text" id="editPlateNumber" required
+                 class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono font-bold text-base focus:outline-none focus:border-amber-400 uppercase" />
+          <p class="text-[11px] text-emerald-400 mt-1">
+            <i class="fa-solid fa-brain mr-1"></i>Khi bạn sửa biển số, hệ thống sẽ tự động ghi nhớ lỗi này để nhận diện đúng hơn cho lần sau.
+          </p>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Giờ Vào (YYYY-MM-DD HH:MM:SS)</label>
+          <input type="text" id="editInTime" required placeholder="2026-12-01 08:30:00"
+                 class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-emerald-300 font-mono text-sm focus:outline-none focus:border-emerald-400" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Giờ Ra (Để trống nếu xe vẫn đang trong sân)</label>
+          <input type="text" id="editOutTime" placeholder="2026-12-01 09:45:00"
+                 class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-blue-300 font-mono text-sm focus:outline-none focus:border-blue-400" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-800">
+          <div>
+            <label class="block text-[11px] font-semibold text-emerald-300 mb-1">Họ Tên Giáo Viên</label>
+            <input type="text" id="editTeacherName" placeholder="Nguyễn Văn A"
+                   class="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white text-xs focus:outline-none focus:border-emerald-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-emerald-300 mb-1">CCCD Giáo Viên</label>
+            <input type="text" id="editTeacherCccd" placeholder="082095001234"
+                   class="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono text-xs focus:outline-none focus:border-emerald-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-blue-300 mb-1">Họ Tên Học Viên</label>
+            <input type="text" id="editStudentName" placeholder="Trần Văn B"
+                   class="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white text-xs focus:outline-none focus:border-blue-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-blue-300 mb-1">CCCD Học Viên</label>
+            <input type="text" id="editStudentCccd" placeholder="082201005678"
+                   class="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono text-xs focus:outline-none focus:border-blue-400" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+          <button type="button" onclick="closeEditModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition">
+            Hủy
+          </button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition flex items-center gap-1.5">
+            <i class="fa-solid fa-floppy-disk"></i> Lưu &amp; Ghi Nhớ
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Mã QR Quét CCCD Giáo Viên & Học Viên (Tự bật khi xe vào) -->
+  <div id="qrModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeQrModal()">
+    <div class="bg-slate-900 border-2 border-cyan-500/50 rounded-2xl max-w-md w-full p-5 shadow-2xl" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center mb-3 border-b border-slate-800 pb-3">
+        <div>
+          <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+            <i class="fa-solid fa-mobile-screen-button mr-1"></i> Quét Mã QR Bằng Điện Thoại
+          </span>
+          <h3 class="text-xl font-black text-white font-mono mt-1" id="qrModalPlate">63A-315.37</h3>
+          <p class="text-[11px] text-slate-400 font-mono" id="qrModalInTime">Giờ vào: --:--:--</p>
+        </div>
+        <button onclick="closeQrModal()" class="text-slate-400 hover:text-white text-xl px-2"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <!-- QR Code Box -->
+      <div class="flex flex-col items-center">
+        <div class="bg-white p-3.5 rounded-2xl shadow-lg">
+          <div id="qrCodeContainer" class="w-[220px] h-[220px] flex items-center justify-center"></div>
+        </div>
+        <p class="text-xs text-slate-300 text-center mt-3">
+          <b class="text-amber-300">Bắt buộc:</b> Dùng điện thoại quét mã QR để lần lượt quét <b class="text-emerald-400">1. CCCD Giáo Viên</b> ➔ <b class="text-blue-400">2. CCCD Học Viên</b>. Khi đủ 2 CCCD hệ thống mới <b class="text-emerald-300">bắt đầu tính giờ</b>.
+        </p>
+
+        <!-- Direct link for copy/testing -->
+        <div class="w-full mt-2.5 flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
+          <a id="qrModalLink" href="#" target="_blank" class="text-[11px] font-mono text-cyan-400 hover:underline truncate flex-1"></a>
+          <button type="button" onclick="copyQrLink()" class="text-[11px] px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">
+            <i class="fa-regular fa-copy"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Live Real-Time Status for Teacher -> Student -->
+      <div class="mt-4 space-y-2">
+        <div id="qrStepTeacherBox" class="p-2.5 rounded-xl border border-slate-800 bg-slate-950/80 flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center shrink-0">1</span>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase font-bold text-emerald-400">CCCD Giáo Viên</p>
+              <p id="qrStepTeacherVal" class="text-slate-300 font-semibold truncate">Đang chờ điện thoại quét...</p>
+            </div>
+          </div>
+          <i id="qrStepTeacherIcon" class="fa-solid fa-clock text-amber-400 ml-2"></i>
+        </div>
+
+        <div id="qrStepStudentBox" class="p-2.5 rounded-xl border border-slate-800 bg-slate-950/80 flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 font-bold flex items-center justify-center shrink-0">2</span>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase font-bold text-blue-400">CCCD Học Viên</p>
+              <p id="qrStepStudentVal" class="text-slate-400 font-semibold truncate">Chờ sau khi quét Giáo viên...</p>
+            </div>
+          </div>
+          <i id="qrStepStudentIcon" class="fa-solid fa-clock text-slate-500 ml-2"></i>
+        </div>
+      </div>
+
+      <div id="qrAllDoneBanner" class="hidden mt-3 p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-xs font-bold text-center">
+        <i class="fa-solid fa-circle-check mr-1"></i> Đã quét xong CCCD Giáo viên &amp; Học viên!
+      </div>
+
+      <div class="mt-4 flex justify-end">
+        <button type="button" onclick="closeQrModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition">
+          Đóng
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script>
     let ws;
+    let sessionsMap = {};
+    let currentAlertSession = null;
+    let activeQrSessionUuid = null;
+    let serverBaseUrl = window.location.origin;
+
     function connectWS() {
       const loc = window.location;
       const wsUri = (loc.protocol === "https:" ? "wss:" : "ws:") + "//" + loc.host + "/ws";
@@ -205,11 +368,47 @@
           const data = JSON.parse(event.data);
           if (data.event === "VEHICLE_LOGGED") {
             handleVehicleLogged(data);
-          } else if (data.event === "INIT") {
+          } else if (data.event === "CCCD_SCANNED") {
+            if (typeof data.active_count === "number") {
+              document.getElementById("activeYardCount").textContent = data.active_count;
+            }
+            if (typeof data.waiting_cccd_count === "number") {
+              document.getElementById("waitingCccdCount").textContent = data.waiting_cccd_count;
+            }
+            if (data.session) {
+              sessionsMap[data.session.session_uuid] = data.session;
+              if (activeQrSessionUuid === data.session.session_uuid) {
+                updateQrModalStatus(data.session);
+              }
+              if (currentAlertSession && currentAlertSession.session_uuid === data.session.session_uuid && data.session.status === "IN_YARD") {
+                const banner = document.getElementById("detectionAlertBanner");
+                const dirSpan = document.getElementById("alertDirection");
+                const durText = document.getElementById("alertDurationText");
+                banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-900 border-2 neon-border-green transition-all duration-500";
+                dirSpan.textContent = "ĐÃ ĐỦ CCCD — ĐANG TÍNH GIỜ";
+                dirSpan.className = "text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase bg-emerald-400";
+                durText.textContent = `GV: ${data.session.teacher_name || ''} | HV: ${data.session.student_name || ''} • Bắt đầu tính giờ: ${data.session.timer_started_at || data.session.in_time}`;
+              }
+            }
+            loadSessions();
+          } else if (data.event === "INIT" || data.event === "INITIAL_STATE") {
             document.getElementById("activeYardCount").textContent = data.active_count || 0;
+            loadSessions();
           } else if (data.event === "DATA_CLEARED") {
             document.getElementById("activeYardCount").textContent = 0;
+            document.getElementById("waitingCccdCount").textContent = 0;
             document.getElementById("detectionAlertBanner").classList.add("hidden");
+            closeQrModal();
+            const alertPlateImg = document.getElementById("alertPlateImg");
+            if (alertPlateImg) alertPlateImg.src = "";
+            const alertOverviewImg = document.getElementById("alertOverviewImg");
+            if (alertOverviewImg) alertOverviewImg.src = "";
+            loadSessions();
+          } else if (data.event === "SESSION_DELETED" || data.event === "SESSION_UPDATED") {
+            document.getElementById("activeYardCount").textContent = data.active_count || 0;
+            if (data.session && activeQrSessionUuid === data.session.session_uuid) {
+              updateQrModalStatus(data.session);
+            }
             loadSessions();
           }
         } catch (e) {}
@@ -224,28 +423,56 @@
 
     function handleVehicleLogged(data) {
       document.getElementById("activeYardCount").textContent = data.active_count || 0;
+      if (data.session) {
+        if (data.qr_url && !data.session.qr_url) data.session.qr_url = data.qr_url;
+        sessionsMap[data.session.session_uuid] = data.session;
+      }
 
       const banner = document.getElementById("detectionAlertBanner");
       const iconBox = document.getElementById("alertIconBox");
       const icon = document.getElementById("alertIcon");
       const dirSpan = document.getElementById("alertDirection");
       const durText = document.getElementById("alertDurationText");
+      const qrActionBox = document.getElementById("alertQrActionBox");
 
       banner.classList.remove("hidden");
       document.getElementById("alertPlate").textContent = data.session.plate_number;
       document.getElementById("alertTime").textContent = data.timestamp;
 
       if (data.direction === "IN") {
-        banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-900 border-2 neon-border-green transition-all duration-500";
-        iconBox.className = "w-12 h-12 rounded-xl flex items-center justify-center text-2xl border bg-emerald-500/20 text-emerald-400 border-emerald-500/40";
-        icon.className = "fa-solid fa-arrow-right-to-bracket";
-        dirSpan.textContent = "XE VỪA VÀO SÂN";
-        dirSpan.className = "text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase bg-emerald-400";
-        durText.textContent = `Bắt đầu tính giờ vào: ${data.session.in_time}`;
+        currentAlertSession = data.session;
+        qrActionBox.classList.remove("hidden");
+        const isWaitingCccd = data.session.status === "WAITING_CCCD";
+        if (isWaitingCccd) {
+          banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-amber-950/90 via-slate-900 to-slate-900 border-2 border-amber-500/70 shadow-lg transition-all duration-500";
+          iconBox.className = "w-12 h-12 rounded-xl flex items-center justify-center text-2xl border bg-amber-500/20 text-amber-400 border-amber-500/40";
+          icon.className = "fa-solid fa-qrcode";
+          dirSpan.textContent = "XE VÀO CỔNG — CHỜ QUÉT CCCD (CHƯA TÍNH GIỜ)";
+          dirSpan.className = "text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase bg-amber-400";
+          durText.textContent = `Vào cổng lúc: ${data.session.gate_in_time || data.session.in_time} — Bắt buộc quét CCCD Giáo viên → Học viên để bắt đầu tính giờ!`;
+        } else {
+          banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-900 border-2 neon-border-green transition-all duration-500";
+          iconBox.className = "w-12 h-12 rounded-xl flex items-center justify-center text-2xl border bg-emerald-500/20 text-emerald-400 border-emerald-500/40";
+          icon.className = "fa-solid fa-arrow-right-to-bracket";
+          dirSpan.textContent = "XE ĐANG TÍNH GIỜ TRONG SÂN";
+          dirSpan.className = "text-xs font-bold px-2 py-0.5 rounded text-slate-950 uppercase bg-emerald-400";
+          durText.textContent = `Bắt đầu tính giờ: ${data.session.timer_started_at || data.session.in_time}`;
+        }
 
         if (data.session.in_plate_img) document.getElementById("alertPlateImg").src = data.session.in_plate_img;
         if (data.session.in_overview_img) document.getElementById("alertOverviewImg").src = data.session.in_overview_img;
+
+        // Bắt buộc tự động mở ngay cửa sổ Mã QR khi xe vào cổng chờ quét CCCD GV & HV
+        if (isWaitingCccd) {
+          openQrModalForSession(data.session);
+        } else {
+          const autoQr = document.getElementById("autoOpenQrToggle");
+          if (autoQr && autoQr.checked) {
+            openQrModalForSession(data.session);
+          }
+        }
       } else {
+        qrActionBox.classList.add("hidden");
         banner.className = "mb-6 p-4 rounded-2xl bg-gradient-to-r from-blue-950/90 via-slate-900 to-slate-900 border-2 neon-border-blue transition-all duration-500";
         iconBox.className = "w-12 h-12 rounded-xl flex items-center justify-center text-2xl border bg-blue-500/20 text-blue-400 border-blue-500/40";
         icon.className = "fa-solid fa-arrow-right-from-bracket";
@@ -260,6 +487,158 @@
       loadSessions();
     }
 
+    function openCurrentAlertQr() {
+      if (currentAlertSession) {
+        const latest = sessionsMap[currentAlertSession.session_uuid] || currentAlertSession;
+        openQrModalForSession(latest);
+      }
+    }
+
+    function openQrModalByUuid(sessionUuid) {
+      const s = sessionsMap[sessionUuid];
+      if (s) {
+        openQrModalForSession(s);
+      }
+    }
+
+    function openQrModalForSession(s) {
+      if (!s) return;
+      activeQrSessionUuid = s.session_uuid;
+      const qrUrl = s.qr_url || `${serverBaseUrl}/scan/${s.session_uuid}`;
+
+      document.getElementById("qrModalPlate").textContent = s.plate_number || "---";
+      document.getElementById("qrModalInTime").textContent = s.status === "WAITING_CCCD"
+        ? `Vào cổng: ${s.gate_in_time || s.in_time || "--:--:--"} (Chưa bắt đầu tính giờ)`
+        : `Bắt đầu tính giờ: ${s.timer_started_at || s.in_time || "--:--:--"}`;
+
+      const linkEl = document.getElementById("qrModalLink");
+      linkEl.href = qrUrl;
+      linkEl.textContent = qrUrl;
+
+      const qrContainer = document.getElementById("qrCodeContainer");
+      qrContainer.innerHTML = "";
+      if (typeof QRCode !== "undefined") {
+        new QRCode(qrContainer, {
+          text: qrUrl,
+          width: 216,
+          height: 216,
+          colorDark: "#000000",
+          colorLight: "#ffffff",
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      } else {
+        qrContainer.innerHTML = `<p class="text-xs text-slate-900 p-2 text-center font-mono break-all">${qrUrl}</p>`;
+      }
+
+      updateQrModalStatus(s);
+      document.getElementById("qrModal").classList.remove("hidden");
+    }
+
+    function updateQrModalStatus(s) {
+      if (!s) return;
+      const hasT = Boolean(s.teacher_cccd || s.teacher_name);
+      const hasS = Boolean(s.student_cccd || s.student_name);
+
+      const tBox = document.getElementById("qrStepTeacherBox");
+      const tVal = document.getElementById("qrStepTeacherVal");
+      const tIcon = document.getElementById("qrStepTeacherIcon");
+
+      const sBox = document.getElementById("qrStepStudentBox");
+      const sVal = document.getElementById("qrStepStudentVal");
+      const sIcon = document.getElementById("qrStepStudentIcon");
+
+      if (hasT) {
+        tBox.className = "p-2.5 rounded-xl border border-emerald-500/50 bg-emerald-500/10 flex items-center justify-between text-xs";
+        tVal.textContent = `${s.teacher_name || ""} (${s.teacher_cccd || ""})`;
+        tVal.className = "text-white font-bold truncate";
+        tIcon.className = "fa-solid fa-circle-check text-emerald-400 text-base ml-2";
+      } else {
+        tBox.className = "p-2.5 rounded-xl border border-amber-500/40 bg-slate-950/80 flex items-center justify-between text-xs";
+        tVal.textContent = "Đang chờ điện thoại quét...";
+        tVal.className = "text-amber-300 font-semibold truncate";
+        tIcon.className = "fa-solid fa-clock text-amber-400 ml-2";
+      }
+
+      if (hasS) {
+        sBox.className = "p-2.5 rounded-xl border border-blue-500/50 bg-blue-500/10 flex items-center justify-between text-xs";
+        sVal.textContent = `${s.student_name || ""} (${s.student_cccd || ""})`;
+        sVal.className = "text-white font-bold truncate";
+        sIcon.className = "fa-solid fa-circle-check text-blue-400 text-base ml-2";
+      } else if (hasT) {
+        sBox.className = "p-2.5 rounded-xl border border-blue-500/40 bg-slate-950/80 flex items-center justify-between text-xs";
+        sVal.textContent = "Đang chờ quét CCCD Học viên...";
+        sVal.className = "text-blue-300 font-semibold truncate";
+        sIcon.className = "fa-solid fa-spinner fa-spin text-blue-400 ml-2";
+      } else {
+        sBox.className = "p-2.5 rounded-xl border border-slate-800 bg-slate-950/80 flex items-center justify-between text-xs";
+        sVal.textContent = "Chờ sau khi quét Giáo viên...";
+        sVal.className = "text-slate-400 font-semibold truncate";
+        sIcon.className = "fa-solid fa-clock text-slate-500 ml-2";
+      }
+
+      const doneBanner = document.getElementById("qrAllDoneBanner");
+      if (hasT && hasS) {
+        doneBanner.innerHTML = `<i class="fa-solid fa-circle-check mr-1"></i> Đủ CCCD GV &amp; HV — <b>Đã bắt đầu tính giờ</b> lúc <span class="font-mono">${escapeHtml(s.timer_started_at || s.in_time || '')}</span>!`;
+        doneBanner.classList.remove("hidden");
+      } else {
+        doneBanner.classList.add("hidden");
+      }
+    }
+
+    function closeQrModal() {
+      activeQrSessionUuid = null;
+      document.getElementById("qrModal").classList.add("hidden");
+    }
+
+    function copyQrLink() {
+      const url = document.getElementById("qrModalLink").href;
+      if (navigator.clipboard && url) {
+        navigator.clipboard.writeText(url).then(() => {
+          alert("Đã sao chép đường dẫn quét CCCD: " + url);
+        });
+      }
+    }
+
+    async function openManualEntryPrompt() {
+      const plate = prompt("Nhập biển số xe ô tô vào sân để tạo phiên & mã QR quét CCCD (Ví dụ: 63A-315.37):");
+      if (!plate || !plate.trim()) return;
+      try {
+        const res = await fetch("/api/sessions/manual-entry", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plate_number: plate.trim().toUpperCase() })
+        });
+        const data = await res.json();
+        if (data.success && data.session) {
+          data.session.qr_url = data.qr_url;
+          sessionsMap[data.session.session_uuid] = data.session;
+          openQrModalForSession(data.session);
+          loadSessions();
+        } else {
+          alert("Lỗi: " + (data.detail || "Không thể tạo phiên xe"));
+        }
+      } catch (e) {
+        alert("Lỗi khi kết nối đến máy chủ!");
+      }
+    }
+
+    function escapeHtml(str) {
+      if (!str) return "";
+      return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function renderCccdCell(s) {
+      const hasT = Boolean(s.teacher_cccd || s.teacher_name);
+      const hasS = Boolean(s.student_cccd || s.student_name);
+      const teacherLine = hasT
+        ? `<div class="text-emerald-300"><span class="font-bold">GV:</span> ${escapeHtml(s.teacher_name || '')} <span class="font-mono text-[10px] text-slate-400">(${escapeHtml(s.teacher_cccd || '')})</span></div>`
+        : `<div class="text-slate-500 italic">GV: Chưa quét</div>`;
+      const studentLine = hasS
+        ? `<div class="text-blue-300"><span class="font-bold">HV:</span> ${escapeHtml(s.student_name || '')} <span class="font-mono text-[10px] text-slate-400">(${escapeHtml(s.student_cccd || '')})</span></div>`
+        : `<div class="text-slate-500 italic">HV: Chưa quét</div>`;
+      return `<div class="space-y-0.5 text-[11px] leading-snug">${teacherLine}${studentLine}</div>`;
+    }
+
     async function clearData() {
       if (!confirm("Bạn có chắc chắn muốn xóa toàn bộ nhật ký xe và đặt lại Cooldown để test từ đầu không?")) {
         return;
@@ -270,6 +649,11 @@
         if (data.success) {
           document.getElementById("activeYardCount").textContent = 0;
           document.getElementById("detectionAlertBanner").classList.add("hidden");
+          closeQrModal();
+          const alertPlateImg = document.getElementById("alertPlateImg");
+          if (alertPlateImg) alertPlateImg.src = "";
+          const alertOverviewImg = document.getElementById("alertOverviewImg");
+          if (alertOverviewImg) alertOverviewImg.src = "";
           loadSessions();
         }
       } catch (e) {
@@ -282,39 +666,185 @@
       const sessions = await res.json();
       const tbody = document.getElementById("sessionsTableBody");
 
+      sessionsMap = {};
+      let activeCnt = 0;
+      let waitingCnt = 0;
+      if (Array.isArray(sessions)) {
+        sessions.forEach(s => {
+          sessionsMap[s.session_uuid] = s;
+          if (s.status === "IN_YARD") activeCnt++;
+          if (s.status === "WAITING_CCCD") waitingCnt++;
+        });
+        document.getElementById("activeYardCount").textContent = activeCnt;
+        document.getElementById("waitingCccdCount").textContent = waitingCnt;
+        if (activeQrSessionUuid && sessionsMap[activeQrSessionUuid]) {
+          updateQrModalStatus(sessionsMap[activeQrSessionUuid]);
+        }
+      }
+
       if (!sessions || sessions.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-slate-500">Chưa có lượt xe nào. Đang theo dõi camera trực tiếp...</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-slate-500">Chưa có lượt xe nào. Đang theo dõi camera trực tiếp...</td></tr>`;
         return;
       }
 
       tbody.innerHTML = sessions.map(s => `
         <tr class="hover:bg-slate-800/40 transition">
-          <td class="p-3 font-mono font-bold text-base text-white">${s.plate_number}</td>
-          <td class="p-3 font-mono text-emerald-300">${s.in_time}</td>
+          <td class="p-3 font-mono font-bold text-base text-white">${escapeHtml(s.plate_number)}</td>
+          <td class="p-3 min-w-[190px]">${renderCccdCell(s)}</td>
+          <td class="p-3 font-mono">
+            ${s.status === 'WAITING_CCCD'
+              ? `<div class="text-amber-400 font-semibold text-xs">Chưa tính giờ</div>
+                 <div class="text-[10px] text-slate-500">Vào cổng: ${escapeHtml(s.gate_in_time || s.in_time)}</div>`
+              : `<div class="text-emerald-300">${escapeHtml(s.timer_started_at || s.in_time)}</div>
+                 ${s.gate_in_time && s.gate_in_time !== (s.timer_started_at || s.in_time)
+                   ? `<div class="text-[10px] text-slate-500">Vào cổng: ${escapeHtml(s.gate_in_time)}</div>`
+                   : ''}`
+            }
+          </td>
           <td class="p-3 font-mono ${s.out_time ? 'text-blue-300' : 'text-slate-500'}">
-            ${s.out_time ? s.out_time : '<span class="italic text-slate-500">Chưa ra</span>'}
+            ${s.out_time ? escapeHtml(s.out_time) : '<span class="italic text-slate-500">Chưa ra</span>'}
           </td>
           <td class="p-3 font-medium">
-            ${s.status === 'COMPLETED' ? `<span class="text-amber-400 font-bold">${s.duration_str}</span>` : '<span class="text-emerald-400 font-mono">Đang tập lái...</span>'}
-          </td>
-          <td class="p-3">
-            ${s.in_plate_img ? `<img src="${s.in_plate_img}" onclick="openModal('${s.in_plate_img}', 'Ảnh Biển Số Khi Vào: ${s.plate_number}')" class="h-9 w-20 object-contain rounded border border-slate-700 bg-black cursor-pointer hover:border-emerald-400 transition" />` : '<span class="text-slate-600">-</span>'}
-          </td>
-          <td class="p-3">
-            ${s.out_plate_img ? `<img src="${s.out_plate_img}" onclick="openModal('${s.out_plate_img}', 'Ảnh Biển Số Khi Ra: ${s.plate_number}')" class="h-9 w-20 object-contain rounded border border-slate-700 bg-black cursor-pointer hover:border-blue-400 transition" />` : '<span class="text-slate-600">-</span>'}
-          </td>
-          <td class="p-3">
-            ${s.status === 'IN_YARD' ? 
-              `<span class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 w-max">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-dot"></span> Đang Trong Sân
-              </span>` : 
-              `<span class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1 w-max">
-                <i class="fa-solid fa-check"></i> Đã Rời Sân
-              </span>`
+            ${s.status === 'COMPLETED'
+              ? `<span class="text-amber-400 font-bold">${escapeHtml(s.duration_str)}</span>`
+              : (s.status === 'WAITING_CCCD'
+                ? `<span class="text-amber-300 italic text-[11px]">Chờ đủ CCCD GV &amp; HV</span>`
+                : `<span class="text-emerald-400 font-mono">⏱️ Đang tính giờ...</span>`)
             }
+          </td>
+          <td class="p-3">
+            <div class="flex items-center gap-1.5">
+              ${s.in_plate_img ? `<img src="${s.in_plate_img}" onclick="openModal('${s.in_plate_img}', 'Ảnh Biển Số Khi Vào: ${escapeHtml(s.plate_number)}')" title="Biển số lúc vào" class="h-10 w-24 object-contain rounded border border-emerald-500/50 bg-black cursor-pointer hover:border-emerald-400 hover:scale-105 transition" />` : ''}
+              ${s.out_plate_img ? `<img src="${s.out_plate_img}" onclick="openModal('${s.out_plate_img}', 'Ảnh Biển Số Khi Ra: ${escapeHtml(s.plate_number)}')" title="Biển số lúc ra" class="h-10 w-24 object-contain rounded border border-blue-500/50 bg-black cursor-pointer hover:border-blue-400 hover:scale-105 transition" />` : ''}
+              ${!s.in_plate_img && !s.out_plate_img ? '<span class="text-slate-600">-</span>' : ''}
+            </div>
+          </td>
+          <td class="p-3">
+            <div class="flex items-center gap-1.5">
+              ${s.in_overview_img ? `<img src="${s.in_overview_img}" onclick="openModal('${s.in_overview_img}', 'Ảnh Toàn Cảnh Xe Khi Vào: ${escapeHtml(s.plate_number)}')" title="Toàn cảnh lúc vào" class="h-10 w-20 object-cover rounded border border-emerald-500/50 bg-black cursor-pointer hover:border-emerald-400 hover:scale-105 transition" />` : ''}
+              ${s.out_overview_img ? `<img src="${s.out_overview_img}" onclick="openModal('${s.out_overview_img}', 'Ảnh Toàn Cảnh Xe Khi Ra: ${escapeHtml(s.plate_number)}')" title="Toàn cảnh lúc ra" class="h-10 w-20 object-cover rounded border border-blue-500/50 bg-black cursor-pointer hover:border-blue-400 hover:scale-105 transition" />` : ''}
+              ${!s.in_overview_img && !s.out_overview_img ? '<span class="text-slate-600">-</span>' : ''}
+            </div>
+          </td>
+          <td class="p-3">
+            ${s.status === 'WAITING_CCCD' ?
+              `<button type="button" onclick="openQrModalByUuid('${s.session_uuid}')"
+                       class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 flex items-center gap-1 w-max cursor-pointer transition">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 pulse-dot"></span> Chờ Quét CCCD
+              </button>` :
+              (s.status === 'IN_YARD' ? 
+                `<span class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 w-max">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-dot"></span> Đang Tính Giờ
+                </span>` : 
+                `<span class="px-2.5 py-1 rounded-md text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1 w-max">
+                  <i class="fa-solid fa-check"></i> Đã Rời Sân
+                </span>`
+              )
+            }
+          </td>
+          <td class="p-3 text-center">
+            <div class="flex items-center justify-center gap-1.5">
+              <button onclick="openQrModalByUuid('${s.session_uuid}')" 
+                      title="Hiện mã QR quét CCCD Giáo viên & Học viên" 
+                      class="px-2.5 py-1.5 bg-cyan-500/15 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 rounded-lg border border-cyan-500/40 transition flex items-center gap-1 shadow-sm font-semibold">
+                <i class="fa-solid fa-qrcode text-xs"></i>
+                <span class="text-[11px]">QR</span>
+              </button>
+              <button onclick="openEditModalByUuid('${s.session_uuid}')" 
+                      title="Sửa biển số, giờ vào/ra & thông tin CCCD" 
+                      class="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-600 text-amber-400 hover:text-white rounded-lg border border-amber-500/30 hover:border-amber-600 transition flex items-center gap-1 shadow-sm">
+                <i class="fa-solid fa-pen-to-square text-xs"></i>
+                <span class="text-[11px] font-medium">Sửa</span>
+              </button>
+              <button onclick="deleteSession('${s.session_uuid}', '${escapeHtml(s.plate_number)}')" 
+                      title="Xóa phiên xe ${escapeHtml(s.plate_number)}" 
+                      class="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-600 text-rose-400 hover:text-white rounded-lg border border-rose-500/30 hover:border-rose-600 transition flex items-center gap-1 shadow-sm">
+                <i class="fa-solid fa-trash-can text-xs"></i>
+                <span class="text-[11px] font-medium">Xóa</span>
+              </button>
+            </div>
           </td>
         </tr>
       `).join("");
+    }
+
+    async function deleteSession(sessionUuid, plateNumber) {
+      if (!confirm(`Bạn có chắc chắn muốn xóa lượt xe này của biển số [${plateNumber}] không?`)) {
+        return;
+      }
+      try {
+        const res = await fetch(`/api/sessions/${sessionUuid}`, { method: "DELETE" });
+        const data = await res.json();
+        if (data.success) {
+          loadSessions();
+          if (typeof data.active_count === "number") {
+            document.getElementById("activeYardCount").textContent = data.active_count;
+          }
+        } else {
+          alert("Lỗi: " + (data.detail || "Không thể xóa phiên xe"));
+        }
+      } catch (e) {
+        alert("Lỗi khi kết nối đến máy chủ!");
+      }
+    }
+
+    function openEditModalByUuid(sessionUuid) {
+      const s = sessionsMap[sessionUuid];
+      if (!s) return;
+      document.getElementById("editSessionUuid").value = s.session_uuid;
+      document.getElementById("editPlateNumber").value = s.plate_number || "";
+      document.getElementById("editInTime").value = s.in_time || "";
+      document.getElementById("editOutTime").value = s.out_time || "";
+      document.getElementById("editTeacherName").value = s.teacher_name || "";
+      document.getElementById("editTeacherCccd").value = s.teacher_cccd || "";
+      document.getElementById("editStudentName").value = s.student_name || "";
+      document.getElementById("editStudentCccd").value = s.student_cccd || "";
+      document.getElementById("editSessionModal").classList.remove("hidden");
+    }
+
+    function closeEditModal() {
+      document.getElementById("editSessionModal").classList.add("hidden");
+    }
+
+    async function saveEditSession(event) {
+      event.preventDefault();
+      const sessionUuid = document.getElementById("editSessionUuid").value;
+      const plateNumber = document.getElementById("editPlateNumber").value.trim().toUpperCase();
+      const inTime = document.getElementById("editInTime").value.trim();
+      const outTime = document.getElementById("editOutTime").value.trim();
+      const teacherName = document.getElementById("editTeacherName").value.trim();
+      const teacherCccd = document.getElementById("editTeacherCccd").value.trim();
+      const studentName = document.getElementById("editStudentName").value.trim();
+      const studentCccd = document.getElementById("editStudentCccd").value.trim();
+
+      try {
+        const res = await fetch(`/api/sessions/${sessionUuid}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            plate_number: plateNumber,
+            in_time: inTime,
+            out_time: outTime,
+            teacher_name: teacherName,
+            teacher_cccd: teacherCccd,
+            student_name: studentName,
+            student_cccd: studentCccd
+          })
+        });
+        const data = await res.json();
+        if (data.success) {
+          closeEditModal();
+          loadSessions();
+          if (typeof data.active_count === "number") {
+            document.getElementById("activeYardCount").textContent = data.active_count;
+          }
+          alert(data.message);
+        } else {
+          alert("Lỗi: " + (data.detail || "Không thể cập nhật phiên xe"));
+        }
+      } catch (e) {
+        alert("Lỗi khi kết nối đến máy chủ!");
+      }
     }
 
     function openModal(src, title) {
@@ -329,10 +859,23 @@
 
     window.onload = async () => {
       connectWS();
-      const statusRes = await fetch("/api/status");
-      const statusData = await statusRes.json();
-      document.getElementById("activeYardCount").textContent = statusData.active_vehicles_in_yard || 0;
+      try {
+        const [statusRes, infoRes] = await Promise.all([
+          fetch("/api/status"),
+          fetch("/api/server-info")
+        ]);
+        const statusData = await statusRes.json();
+        document.getElementById("activeYardCount").textContent = statusData.active_vehicles_in_yard || 0;
+        const infoData = await infoRes.json();
+        if (infoData && infoData.base_url) {
+          serverBaseUrl = infoData.base_url;
+        }
+      } catch (e) {
+        console.warn("Could not fetch status/server-info:", e);
+      }
       loadSessions();
+      // Auto refresh table every 3 seconds to ensure real-time sync
+      setInterval(loadSessions, 3000);
     };
   </script>
 </body>
